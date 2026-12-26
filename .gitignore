@@ -1,0 +1,15 @@
+/target/
+*.rs.bak
+*.log
+*.pdb
+*.exe
+*.dll
+*.idb
+Debug/
+Release/
+.vscode/
+.idea/
+*.user
+*.userprefs
+.DS_Store
+Thumbs.db
