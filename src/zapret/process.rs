@@ -1,5 +1,4 @@
 use std::process::{Command, Stdio};
-use std::io::{Read, Write};
 
 /// Adapter for running zapret processes (winws2.exe, service.bat, etc.)
 pub struct ProcessAdapter {

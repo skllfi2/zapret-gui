@@ -1,4 +1,5 @@
 /// Main application state
+#[derive(Debug)]
 pub struct AppState {
     pub active_strategy: Option<String>,
     pub service_installed: bool,

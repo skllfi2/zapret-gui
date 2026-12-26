@@ -1,5 +1,6 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::io::Write;
+use std::path::PathBuf;
 
 /// Adapter for reading/writing zapret config lists
 pub struct UserLists {
@@ -36,7 +37,7 @@ impl UserLists {
         let mut file = fs::OpenOptions::new()
             .append(true)
             .open(&path)
-            .map_err(|e| ConfigError::Write(path, e))?;
+            .map_err(|e| ConfigError::Write(path.clone(), e))?;
         
         writeln!(file, "{}", line)
             .map_err(|e| ConfigError::Write(path, e))?;
@@ -79,3 +80,9 @@ impl std::fmt::Display for ConfigError {
 }
 
 impl std::error::Error for ConfigError {}
+
+impl From<std::io::Error> for ConfigError {
+    fn from(e: std::io::Error) -> Self {
+        ConfigError::Write(PathBuf::new(), e)
+    }
+}
