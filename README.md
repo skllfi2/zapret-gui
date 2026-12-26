@@ -34,19 +34,56 @@
 - **windows-rs** — Win32 API там, где `Command` недостаточно.
 - **Rust 1.101.0**, MSVC-тулчейн (Windows).
 
-## Состояние (Plan mode)
+## Состояние реализации
 
-Репозиторий инициализирован, созданы `GLOSSARY.md` и два ADR. Реализация ещё не начата —
-будем добавлять модули по этапам:
+**Этап 1 завершён**: создан скелет проекта с модульной структурой.
 
-1. Скелет Rune-приложения (`Cargo.toml`, `src/main.rs`).
-2. `ProcessAdapter` + `ServiceAdapter`.
-3. `UserLists` (чтение/запись конфигов).
-4. `MainView` — стратегии, кнопки, индикатор статуса.
-5. `LogsView` — перехват вывода.
-6. `SettingsView` — редактирование списков.
-7. `Diagnostics` — системные проверки.
-8. `build.rs` — копирование `bin/` и `lua/` рядом с `.exe`.
+### Что реализовано
+
+- ✅ `Cargo.toml` с зависимостями `rune`, `anomaly-rune-ui`, `windows-rs`
+- ✅ `src/main.rs` — точка входа
+- ✅ `src/app.rs` — состояние приложения (`AppState`)
+- ✅ `src/zapret/` — модуль управления zapret:
+  - `process.rs` — `ProcessAdapter` для запуска `winws2.exe`
+  - `service.rs` — `ServiceAdapter` для `sc create/delete/query`
+  - `strategy.rs` — перечисление стратегий (general, ALT, FAKE)
+- ✅ `src/config/lists.rs` — `UserLists` для чтения/записи `list-*.txt`
+- ✅ `src/diagnostics.rs` — запуск `netsh`/`ipconfig`/`service.bat`
+- ✅ `src/ui/` — модули интерфейса (заглушки):
+  - `main_view.rs` — список стратегий, статус службы
+  - `settings_view.rs` — редактирование user-листов
+  - `logs_view.rs` — буфер логов
+  - `components.rs` — переиспользуемые компоненты
+- ✅ `build.rs` — копирование `bin/` и `lua/` из `zapret/` в output
+- ✅ `zapret/README.md` — инструкция по заполнению бинарниками
+
+### Следующие этапы
+
+2. **Интеграция Rune** — заменить заглушки на настоящий Rune UI (`rune::El`, `view()`, `poll()`)
+3. **Интеграция `anomaly-rune-ui`** — использовать `Paint`, `SettingsRow`, `SettingsSection`, `page()`
+4. **Подключение `ProcessAdapter`** — реально запускать `winws2.exe` и перехватывать вывод
+5. **Подключение `ServiceAdapter`** — реально устанавливать/удалять службу через `sc.exe`
+6. **UI: главная панель** — список стратегий, кнопки Install/Remove/Start/Stop, индикатор статуса
+7. **UI: логи** — перехват stdout/stderr в текстовое поле
+8. **UI: настройки** — редактирование user-листов и hosts
+9. **Диагностика** — кнопка "Run Diagnostics", вывод результатов
+
+### Требуется от пользователя
+
+Для полноценной работы необходимо заполнить папку `zapret/` бинарниками из
+[flowseal/zapret-discord-youtube](https://github.com/flowseal/zapret-discord-youtube/releases/latest):
+
+```bash
+# Скачать и распаковать релиз в zapret/
+# Или клонировать репозиторий:
+git clone https://github.com/flowseal/zapret-discord-youtube.git temp
+cp -r temp/bin zapret/
+cp -r temp/lua zapret/
+cp temp/list-*.txt zapret/
+cp temp/ipset-*.txt zapret/
+cp -r temp/utils zapret/
+rm -rf temp
+```
 
 ## Откат
 
