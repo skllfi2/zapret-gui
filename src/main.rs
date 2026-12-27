@@ -1,7 +1,7 @@
 use zapret_gui::app::{AppState, Section};
-use rune::{AppSpec, App, Cx, El, col, row, text, WindowOptions};
+use rune::{AppSpec, App, Cx, El, col, row, text, WindowOptions, ColorScheme, Tx};
 use rune::tok::{self, type_};
-use anomaly_rune_ui::{Paint, DensityProfile};
+use anomaly_rune_ui::{Paint, DensityProfile, ToastOverlay, Segmented};
 use zapret_gui::ui::views;
 use zapret_gui::tray::TrayIcon;
 
@@ -21,16 +21,65 @@ fn main() {
         }
     }
 
+    // Per-frame poll: expire toasts + tick confirm-button state
+    fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        if s.toasts.tick(now, tx) {
+            changed = true;
+        }
+        if s.remove_state.tick(now) {
+            changed = true;
+        }
+        changed
+    }
+
+    // Keyboard shortcuts: Ctrl+1..6 switch sections, Ctrl+R refresh, Escape clears error
+    fn on_key(s: &mut AppState, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+        use rune::Key;
+        // Ctrl+<digit> section switching
+        let digit_section = if ev.is_command('1') { Some(Section::Service) }
+            else if ev.is_command('2') { Some(Section::Strategies) }
+            else if ev.is_command('3') { Some(Section::Settings) }
+            else if ev.is_command('4') { Some(Section::Diagnostics) }
+            else if ev.is_command('5') { Some(Section::Logs) }
+            else if ev.is_command('6') { Some(Section::About) }
+            else { None };
+        if let Some(section) = digit_section {
+            s.active_section = section;
+            s.save_settings();
+            tx.instant();
+            return true;
+        }
+        // Ctrl+R refresh statuses
+        if ev.is_command('r') {
+            s.refresh_statuses();
+            tx.instant();
+            return true;
+        }
+        // Escape clears error
+        if ev.key == Key::Escape && s.last_error.is_some() {
+            s.clear_error();
+            tx.instant();
+            return true;
+        }
+        false
+    }
+
     // Create app with borderless window option
     let spec = AppSpec::<AppState> {
+        fonts: rune_theme_opencode::FONTS,
+        families: rune_theme_opencode::FAMILIES,
+        poll: Some(poll),
+        on_key: Some(on_key),
         ..AppSpec::new(APP_NAME, (900.0, 650.0), AppState::new, view)
     };
-    
+
     let app = App::new(spec)
+        .color_scheme(ColorScheme::Dark)
         .window_options(WindowOptions::default().borderless(true));
-    
+
     app.run();
-    
+
     // Cleanup tray icon on exit
     if let Some(mut t) = tray {
         t.hide();
@@ -38,15 +87,24 @@ fn main() {
 }
 
 fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
-    let dark = Some(true);
-    let p = Paint::from_cx(cx, dark, DensityProfile::Utility);
-    let t = tok::theme(dark.unwrap_or(false));
+    let p = Paint::from_cx(cx, s.dark, DensityProfile::Utility);
+    let dark = s.dark.unwrap_or(cx.system_dark());
+    let t = tok::theme(dark);
 
     // Build titlebar
     let titlebar = views::build_titlebar(s, p, t);
 
+    // Appearance control (Light/Dark segmented) in titlebar area
+    let appearance = Segmented::new("appearance", &["Light", "Dark"], s.dark.map(usize::from))
+        .on_pick(|s: &mut AppState, index, tx: &mut Tx| {
+            s.dark = Some(index == 1);
+            tx.set_color_scheme(if index == 1 { ColorScheme::Dark } else { ColorScheme::Light });
+            tx.instant();
+        })
+        .build(p);
+
     // Build sidebar
-    let sidebar = views::build_sidebar(s, t, dark.unwrap_or(false));
+    let sidebar = views::build_sidebar(s, t, dark);
 
     // Build content area based on active section
     let content = match s.active_section {
@@ -81,12 +139,13 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .color(t.text_secondary)
         );
 
-    // Main layout: titlebar + (sidebar + content) + status bar
-    col()
+    // Main window layout: titlebar + appearance + (sidebar + content) + status bar
+    let window = col()
         .w_full()
         .h_full()
         .fill(t.bg)
         .child(titlebar)
+        .child(appearance)
         .child(
             row()
                 .grow(1.0)
@@ -100,5 +159,15 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                         .child(content)
                 )
         )
-        .child(status_bar)
+        .child(status_bar);
+
+    // Mount overlay layer (toasts) above the window
+    let mut layer: Vec<El> = Vec::new();
+    ToastOverlay::new(&s.toasts, |s: &mut AppState| &mut s.toasts)
+        .on_action(|_s: &mut AppState, _toast_id, _action_id, _tx| {
+            // toast auto-dismisses after action
+        })
+        .mount(p, cx, &mut layer);
+
+    rune_kit::root(window, layer)
 }

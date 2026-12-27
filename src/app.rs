@@ -2,6 +2,7 @@ use std::process::Child;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use rune::TextEdit;
+use anomaly_rune_ui::{ToastHost, ConfirmState};
 use crate::zapret::{ProcessAdapter, ServiceAdapter};
 use crate::config::{UserLists, UserSettings};
 use crate::diagnostics::Diagnostics;
@@ -77,6 +78,10 @@ pub struct AppState {
     pub binary_updater: Option<BinaryUpdater>,
     pub update_check_status: UpdateCheckStatus,
     pub available_updates: Vec<BinaryUpdateInfo>,
+    // UI: toasts, theme, confirm state
+    pub toasts: ToastHost,
+    pub dark: Option<bool>,
+    pub remove_state: ConfirmState,
 }
 
 impl AppState {
