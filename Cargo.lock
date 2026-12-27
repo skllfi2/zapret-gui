@@ -383,6 +383,7 @@ dependencies = [
  "rune-paint",
  "rune-present",
  "rune-render-core",
+ "rune-render-fx",
  "rune-runtime",
  "rune-runtime-a11y",
  "rune-runtime-paint",
@@ -648,6 +649,26 @@ dependencies = [
  "rune-staging",
  "rune-win32",
  "web-sys",
+]
+
+[[package]]
+name = "rune-render-fx"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=fe9b5cfd5409a32d66958d3ecad4645197ae2c75#fe9b5cfd5409a32d66958d3ecad4645197ae2c75"
+dependencies = [
+ "bytemuck",
+ "procwatch",
+ "rune-alloc",
+ "rune-core",
+ "rune-gpu",
+ "rune-image",
+ "rune-motion",
+ "rune-objc",
+ "rune-paint",
+ "rune-present",
+ "rune-render-core",
+ "rune-staging",
+ "rune-win32",
 ]
 
 [[package]]

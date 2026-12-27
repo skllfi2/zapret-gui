@@ -4,22 +4,22 @@ mod diagnostics;
 mod ui;
 mod zapret;
 
-use app::AppState;
+use app::{AppState, Section};
 use rune::{AppSpec, Cx, El, col, el, row, text};
 use rune::tok::{self, type_};
-use anomaly_rune_ui::{Paint, DensityProfile, page, SettingsSection, SettingsRow};
+use anomaly_rune_ui::{Paint, DensityProfile, SettingsSection, SettingsRow};
 
 fn main() {
     env_logger::init();
 
     // Rune application entry point
     rune::run(AppSpec::<AppState> {
-        ..AppSpec::new("Zapret GUI", (800.0, 600.0), AppState::new, view)
+        ..AppSpec::new("Zapret GUI", (900.0, 650.0), AppState::new, view)
     });
 }
 
 fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
-    let dark = Some(true); // TODO: make configurable
+    let dark = Some(true);
     let p = Paint::from_cx(cx, dark, DensityProfile::Utility);
     let t = tok::theme(dark.unwrap_or(false));
 
@@ -45,8 +45,6 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .radius(4.0)
                 .fill(t.control_off)
                 .on_press(|_: &mut AppState| {
-                    // TODO: implement window close
-                    // For now, just log
                     eprintln!("Close button pressed");
                 })
                 .child(
@@ -56,12 +54,76 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 )
         );
 
-    // Service control buttons
+    // Sidebar navigation
+    let nav_item = |section: Section, label: &str| -> El {
+        let is_active = s.active_section == section;
+        el()
+            .key(format!("nav-{}", label))
+            .w_full()
+            .h(44.0)
+            .px(16.0)
+            .radius(6.0)
+            .fill(if is_active { tok::accent(0, dark.unwrap_or(false)) } else { t.card })
+            .on_press(move |s: &mut AppState| {
+                s.active_section = section;
+            })
+            .child(
+                text(label)
+                    .font(type_::BODY)
+                    .color(if is_active { t.text } else { t.text_secondary })
+            )
+    };
+
+    let sidebar = col()
+        .key("sidebar")
+        .w(200.0)
+        .h_full()
+        .fill(t.card)
+        .px(12.0)
+        .py(12.0)
+        .gap(8.0)
+        .child(nav_item(Section::Service, "Служба"))
+        .child(nav_item(Section::Strategies, "Стратегии"))
+        .child(nav_item(Section::Settings, "Настройки"))
+        .child(nav_item(Section::Diagnostics, "Диагностика"))
+        .child(nav_item(Section::Logs, "Логи"));
+
+    // Content area based on active section
+    let content = match s.active_section {
+        Section::Service => build_service_section(s, p, t),
+        Section::Strategies => build_strategies_section(s, p, t),
+        Section::Settings => build_settings_section(s, p, t),
+        Section::Diagnostics => build_diagnostics_section(s, p, t),
+        Section::Logs => build_logs_section(s, p, t),
+    };
+
+    // Main layout: titlebar + (sidebar + content)
+    col()
+        .w_full()
+        .h_full()
+        .fill(t.bg)
+        .child(titlebar)
+        .child(
+            row()
+                .grow(1.0)
+                .child(sidebar)
+                .child(
+                    col()
+                        .grow(1.0)
+                        .px(20.0)
+                        .py(20.0)
+                        .gap(16.0)
+                        .child(content)
+                )
+        )
+}
+
+fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
     let install_btn = el()
         .key("install-service")
-        .size(150.0, 40.0)
+        .size(180.0, 40.0)
         .radius(6.0)
-        .fill(if s.service_installed { t.control_off } else { tok::accent(0, dark.unwrap_or(false)) })
+        .fill(if s.service_installed { t.control_off } else { tok::accent(0, true) })
         .on_press(|s: &mut AppState| {
             if let Err(e) = s.install_service() {
                 eprintln!("Error installing service: {}", e);
@@ -75,7 +137,7 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
     let remove_btn = el()
         .key("remove-service")
-        .size(150.0, 40.0)
+        .size(180.0, 40.0)
         .radius(6.0)
         .fill(t.control_off)
         .on_press(|s: &mut AppState| {
@@ -91,9 +153,9 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
     let start_service_btn = el()
         .key("start-service")
-        .size(150.0, 40.0)
+        .size(180.0, 40.0)
         .radius(6.0)
-        .fill(if s.service_running { t.control_off } else { tok::accent(0, dark.unwrap_or(false)) })
+        .fill(if s.service_running { t.control_off } else { tok::accent(0, true) })
         .on_press(|s: &mut AppState| {
             if let Err(e) = s.start_service() {
                 eprintln!("Error starting service: {}", e);
@@ -107,9 +169,9 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
     let stop_service_btn = el()
         .key("stop-service")
-        .size(150.0, 40.0)
+        .size(180.0, 40.0)
         .radius(6.0)
-        .fill(if s.service_running { tok::accent(0, dark.unwrap_or(false)) } else { t.control_off })
+        .fill(if s.service_running { tok::accent(0, true) } else { t.control_off })
         .on_press(|s: &mut AppState| {
             if let Err(e) = s.stop_service() {
                 eprintln!("Error stopping service: {}", e);
@@ -121,10 +183,9 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .color(t.text)
         );
 
-    // Service status section
-    let service_section = SettingsSection::new("service", "Служба")
+    let service_section = SettingsSection::new("service", "Статус службы")
         .row(
-            SettingsRow::new("service-status", "Статус службы")
+            SettingsRow::new("service-status", "Состояние")
                 .description(if s.service_installed {
                     if s.service_running {
                         "Установлена и запущена"
@@ -146,12 +207,29 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .build(p),
         );
 
-    // Strategy control buttons
+    col()
+        .gap(16.0)
+        .child(service_section.build(p))
+        .child(
+            row()
+                .gap(12.0)
+                .child(install_btn)
+                .child(remove_btn)
+        )
+        .child(
+            row()
+                .gap(12.0)
+                .child(start_service_btn)
+                .child(stop_service_btn)
+        )
+}
+
+fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
     let start_general_btn = el()
         .key("start-general")
-        .size(150.0, 40.0)
+        .size(180.0, 40.0)
         .radius(6.0)
-        .fill(tok::accent(0, dark.unwrap_or(false)))
+        .fill(tok::accent(0, true))
         .on_press(|s: &mut AppState| {
             if let Err(e) = s.start_strategy("general") {
                 eprintln!("Error starting strategy: {}", e);
@@ -165,9 +243,9 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
     let start_alt_btn = el()
         .key("start-alt")
-        .size(150.0, 40.0)
+        .size(180.0, 40.0)
         .radius(6.0)
-        .fill(tok::accent(0, dark.unwrap_or(false)))
+        .fill(tok::accent(0, true))
         .on_press(|s: &mut AppState| {
             if let Err(e) = s.start_strategy("ALT") {
                 eprintln!("Error starting strategy: {}", e);
@@ -181,9 +259,9 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
     let start_fake_btn = el()
         .key("start-fake")
-        .size(150.0, 40.0)
+        .size(180.0, 40.0)
         .radius(6.0)
-        .fill(tok::accent(0, dark.unwrap_or(false)))
+        .fill(tok::accent(0, true))
         .on_press(|s: &mut AppState| {
             if let Err(e) = s.start_strategy("FAKE") {
                 eprintln!("Error starting strategy: {}", e);
@@ -197,7 +275,7 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
     let stop_strategy_btn = el()
         .key("stop-strategy")
-        .size(150.0, 40.0)
+        .size(180.0, 40.0)
         .radius(6.0)
         .fill(t.control_off)
         .on_press(|s: &mut AppState| {
@@ -211,21 +289,6 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .color(t.text)
         );
 
-    let clear_logs_btn = el()
-        .key("clear-logs")
-        .size(150.0, 40.0)
-        .radius(6.0)
-        .fill(t.control_off)
-        .on_press(|s: &mut AppState| {
-            s.clear_logs();
-        })
-        .child(
-            text("Очистить логи")
-                .font(type_::BODY)
-                .color(t.text)
-        );
-
-    // Strategy control section
     let strategy_section = SettingsSection::new("strategies", "Стратегии обхода")
         .row(
             SettingsRow::new("current-strategy", "Активная стратегия")
@@ -233,39 +296,25 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .build(p),
         );
 
-    // Logs section - enhanced display
-    let logs_text = if s.logs.is_empty() {
-        "Логи пусты".to_string()
-    } else {
-        s.logs.join("\n")
-    };
-
-    // Create a scrollable logs display using col with fixed height
-    let logs_display = col()
-        .key("logs-display")
-        .w_full()
-        .h(400.0)
-        .fill(t.bg)
-        .radius(6.0)
+    col()
+        .gap(16.0)
+        .child(strategy_section.build(p))
         .child(
-            text(&logs_text)
-                .font(type_::BODY)
-                .color(t.text)
-        );
+            row()
+                .gap(12.0)
+                .child(start_general_btn)
+                .child(start_alt_btn)
+                .child(start_fake_btn)
+        )
+        .child(stop_strategy_btn)
+}
 
-    let logs_section = SettingsSection::new("logs", "Логи")
-        .row(
-            SettingsRow::new("logs-info", "Информация")
-                .description(format!("Записей в логах: {}", s.logs.len()))
-                .build(p),
-        );
-
-    // Settings section - user lists
+fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
     let reload_lists_btn = el()
         .key("reload-lists")
-        .size(150.0, 40.0)
+        .size(180.0, 40.0)
         .radius(6.0)
-        .fill(tok::accent(0, dark.unwrap_or(false)))
+        .fill(tok::accent(0, true))
         .on_press(|s: &mut AppState| {
             s.reload_lists();
         })
@@ -275,7 +324,7 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .color(t.text)
         );
 
-    let settings_section = SettingsSection::new("settings", "Настройки списков")
+    let settings_section = SettingsSection::new("settings", "Списки доменов и IP")
         .row(
             SettingsRow::new("list-general-info", "list-general.txt")
                 .description(format!("Строк: {}", s.list_general.lines().count()))
@@ -292,13 +341,14 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .build(p),
         );
 
-    // List display areas
     let list_general_display = col()
         .key("list-general-display")
         .w_full()
-        .h(200.0)
+        .h(150.0)
         .fill(t.bg)
         .radius(6.0)
+        .px(12.0)
+        .py(8.0)
         .child(
             text(&s.list_general)
                 .font(type_::BODY)
@@ -308,9 +358,11 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let list_exclude_display = col()
         .key("list-exclude-display")
         .w_full()
-        .h(200.0)
+        .h(150.0)
         .fill(t.bg)
         .radius(6.0)
+        .px(12.0)
+        .py(8.0)
         .child(
             text(&s.list_exclude)
                 .font(type_::BODY)
@@ -320,21 +372,47 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let ipset_all_display = col()
         .key("ipset-all-display")
         .w_full()
-        .h(200.0)
+        .h(150.0)
         .fill(t.bg)
         .radius(6.0)
+        .px(12.0)
+        .py(8.0)
         .child(
             text(&s.ipset_all)
                 .font(type_::BODY)
                 .color(t.text)
         );
 
-    // Diagnostics section
+    col()
+        .gap(16.0)
+        .child(settings_section.build(p))
+        .child(reload_lists_btn)
+        .child(
+            col()
+                .gap(8.0)
+                .child(text("list-general.txt").font(type_::BODY).color(t.text))
+                .child(list_general_display)
+        )
+        .child(
+            col()
+                .gap(8.0)
+                .child(text("list-exclude.txt").font(type_::BODY).color(t.text))
+                .child(list_exclude_display)
+        )
+        .child(
+            col()
+                .gap(8.0)
+                .child(text("ipset-all.txt").font(type_::BODY).color(t.text))
+                .child(ipset_all_display)
+        )
+}
+
+fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
     let run_diagnostics_btn = el()
         .key("run-diagnostics")
         .size(200.0, 40.0)
         .radius(6.0)
-        .fill(tok::accent(0, dark.unwrap_or(false)))
+        .fill(tok::accent(0, true))
         .on_press(|s: &mut AppState| {
             s.run_diagnostics();
         })
@@ -347,91 +425,76 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let diagnostics_display = col()
         .key("diagnostics-display")
         .w_full()
-        .h(300.0)
+        .grow(1.0)
         .fill(t.bg)
         .radius(6.0)
+        .px(12.0)
+        .py(8.0)
         .child(
             text(&s.diagnostics_output)
                 .font(type_::BODY)
                 .color(t.text)
         );
 
-    let diagnostics_section = SettingsSection::new("diagnostics", "Диагностика")
+    let diagnostics_section = SettingsSection::new("diagnostics", "Системные проверки")
         .row(
-            SettingsRow::new("diagnostics-info", "Системные проверки")
+            SettingsRow::new("diagnostics-info", "Команды")
                 .description("netsh winsock reset, netsh int ip reset, ipconfig /flushdns")
                 .build(p),
         );
 
-    // Build the complete UI with buttons
     col()
-        .w_full()
-        .h_full()
-        .fill(t.bg)
-        .child(titlebar)
-        .child(
-            col()
-                .gap(20.0)
-                .px(20.0)
-                .child(service_section.build(p))
-        .child(
-            col()
-                .gap(10.0)
-                .child(
-                    col()
-                        .gap(10.0)
-                        .child(install_btn)
-                        .child(remove_btn)
-                )
-                .child(
-                    col()
-                        .gap(10.0)
-                        .child(start_service_btn)
-                        .child(stop_service_btn)
-                )
-        )
-        .child(strategy_section.build(p))
-        .child(
-            col()
-                .gap(10.0)
-                .child(
-                    col()
-                        .gap(10.0)
-                        .child(start_general_btn)
-                        .child(start_alt_btn)
-                        .child(start_fake_btn)
-                )
-                .child(stop_strategy_btn)
-        )
-        .child(settings_section.build(p))
-        .child(reload_lists_btn)
-        .child(
-            col()
-                .gap(10.0)
-                .child(
-                    col()
-                        .gap(5.0)
-                        .child(text("list-general.txt").font(type_::BODY).color(t.text))
-                        .child(list_general_display)
-                )
-                .child(
-                    col()
-                        .gap(5.0)
-                        .child(text("list-exclude.txt").font(type_::BODY).color(t.text))
-                        .child(list_exclude_display)
-                )
-                .child(
-                    col()
-                        .gap(5.0)
-                        .child(text("ipset-all.txt").font(type_::BODY).color(t.text))
-                        .child(ipset_all_display)
-                )
-        )
+        .gap(16.0)
         .child(diagnostics_section.build(p))
         .child(run_diagnostics_btn)
         .child(diagnostics_display)
+}
+
+fn build_logs_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
+    let clear_logs_btn = el()
+        .key("clear-logs")
+        .size(180.0, 40.0)
+        .radius(6.0)
+        .fill(t.control_off)
+        .on_press(|s: &mut AppState| {
+            s.clear_logs();
+        })
+        .child(
+            text("Очистить логи")
+                .font(type_::BODY)
+                .color(t.text)
+        );
+
+    let logs_text = if s.logs.is_empty() {
+        "Логи пусты".to_string()
+    } else {
+        s.logs.join("\n")
+    };
+
+    let logs_display = col()
+        .key("logs-display")
+        .w_full()
+        .grow(1.0)
+        .fill(t.bg)
+        .radius(6.0)
+        .px(12.0)
+        .py(8.0)
+        .child(
+            text(&logs_text)
+                .font(type_::BODY)
+                .color(t.text)
+        );
+
+    let logs_section = SettingsSection::new("logs", "Журнал событий")
+        .row(
+            SettingsRow::new("logs-info", "Информация")
+                .description(format!("Записей в логах: {}", s.logs.len()))
+                .build(p),
+        );
+
+    col()
+        .gap(16.0)
         .child(logs_section.build(p))
-        .child(logs_display)
         .child(clear_logs_btn)
-        )
+        .child(logs_display)
 }

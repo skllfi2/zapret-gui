@@ -4,9 +4,21 @@ use crate::zapret::{ProcessAdapter, ServiceAdapter};
 use crate::config::UserLists;
 use crate::diagnostics::Diagnostics;
 
+/// Application sections for navigation
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Section {
+    #[default]
+    Service,
+    Strategies,
+    Settings,
+    Diagnostics,
+    Logs,
+}
+
 /// Main application state
 #[derive(Debug, Default)]
 pub struct AppState {
+    pub active_section: Section,
     pub active_strategy: Option<String>,
     pub service_installed: bool,
     pub service_running: bool,
