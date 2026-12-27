@@ -512,6 +512,20 @@ impl AppState {
         self.logs.clear();
     }
 
+    /// Copy all logs to clipboard
+    pub fn copy_logs_to_clipboard(&mut self) -> Result<(), String> {
+        let logs_text = self.logs.join("\n");
+        
+        let mut clipboard = arboard::Clipboard::new()
+            .map_err(|e| format!("Failed to open clipboard: {}", e))?;
+        
+        clipboard.set_text(logs_text)
+            .map_err(|e| format!("Failed to set clipboard text: {}", e))?;
+
+        self.log("Logs copied to clipboard");
+        Ok(())
+    }
+
     /// Add a log entry with timestamp
     pub fn log(&mut self, message: impl AsRef<str>) {
         let timestamp = SystemTime::now()

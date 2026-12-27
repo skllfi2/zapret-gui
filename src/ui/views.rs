@@ -615,6 +615,27 @@ pub fn build_logs_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
                     .color(t.text))
         );
 
+    let copy_logs_btn = el()
+        .key("copy-logs")
+        .size(200.0, 44.0)
+        .radius(8.0)
+        .fill(tok::accent(0, true))
+        .motion(motion::SNAP)
+        .on_press(|s: &mut AppState| {
+            if let Err(e) = s.copy_logs_to_clipboard() {
+                eprintln!("Error copying logs: {}", e);
+            }
+        })
+        .child(
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(text("📋").font(type_::BODY).color(t.text))
+                .child(text("Копировать логи")
+                    .font(type_::BODY)
+                    .color(t.text))
+        );
+
     let logs_text = if s.logs.is_empty() {
         "Логи пусты".to_string()
     } else {
@@ -645,7 +666,12 @@ pub fn build_logs_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
     col()
         .gap(16.0)
         .child(logs_section.build(p))
-        .child(clear_logs_btn)
+        .child(
+            row()
+                .gap(12.0)
+                .child(clear_logs_btn)
+                .child(copy_logs_btn)
+        )
         .child(logs_display)
 }
 
