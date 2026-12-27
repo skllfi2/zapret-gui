@@ -1,5 +1,6 @@
 use std::process::Child;
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 use rune::TextEdit;
 use crate::zapret::{ProcessAdapter, ServiceAdapter};
 use crate::config::UserLists;
@@ -119,13 +120,13 @@ impl AppState {
 
     /// Run diagnostics (netsh winsock reset, ipconfig /flushdns, etc.)
     pub fn run_diagnostics(&mut self) {
-        self.logs.push("Running diagnostics...".to_string());
+        self.log("Running diagnostics...");
         
         // Use the new aggregated report API
         let report = Diagnostics::run_full_diagnostics();
         
         self.diagnostics_output = report.detailed_report();
-        self.logs.push(report.summary());
+        self.log(report.summary());
     }
 
     /// Check if running with admin privileges
@@ -293,12 +294,12 @@ impl AppState {
         
         match ServiceAdapter::install_service("zapret", &bin_path_str, args) {
             Ok(_) => {
-                self.logs.push("Service 'zapret' installed successfully".to_string());
+                self.log("Service 'zapret' installed successfully");
                 self.check_service_status();
                 Ok(())
             }
             Err(e) => {
-                self.logs.push(format!("Failed to install service: {}", e));
+                self.log(format!("Failed to install service: {}", e));
                 Err(e.to_string())
             }
         }
@@ -413,6 +414,30 @@ impl AppState {
     /// Clear logs
     pub fn clear_logs(&mut self) {
         self.logs.clear();
+    }
+
+    /// Add a log entry with timestamp
+    pub fn log(&mut self, message: impl AsRef<str>) {
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        
+        // Format timestamp as HH:MM:SS
+        let hours = (timestamp / 3600) % 24;
+        let minutes = (timestamp / 60) % 60;
+        let seconds = timestamp % 60;
+        
+        self.logs.push(format!("[{:02}:{:02}:{:02}] {}", hours, minutes, seconds, message.as_ref()));
+    }
+
+    /// Refresh all statuses (service, admin, registry)
+    pub fn refresh_statuses(&mut self) {
+        self.log("Refreshing statuses...");
+        self.check_admin();
+        self.check_service_status();
+        self.read_current_strategy();
+        self.log("Statuses refreshed");
     }
 
     // ==================== P0: Filters ====================

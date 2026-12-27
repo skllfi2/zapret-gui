@@ -651,6 +651,21 @@ pub fn build_logs_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
 
 /// Build the titlebar view
 pub fn build_titlebar(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
+    let refresh_btn = el()
+        .key("refresh-btn")
+        .size(32.0, 32.0)
+        .radius(6.0)
+        .fill(t.control_off)
+        .motion(motion::SNAP)
+        .on_press(|s: &mut AppState| {
+            s.refresh_statuses();
+        })
+        .child(
+            text("🔄")
+                .font(type_::BODY)
+                .color(t.text)
+        );
+
     row()
         .window_drag()
         .key("titlebar")
@@ -677,6 +692,7 @@ pub fn build_titlebar(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
                 if s.is_admin { "👑 Админ" } else { "👤 Пользователь" }
             ).build(p)
         )
+        .child(refresh_btn)
         .child(
             el()
                 .key("close-btn")
