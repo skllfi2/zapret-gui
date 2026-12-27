@@ -725,6 +725,8 @@ pub fn build_sidebar(s: &AppState, t: rune::tok::Theme, dark: bool) -> El {
             .motion(motion::GLIDE)
             .on_press(move |s: &mut AppState| {
                 s.active_section = section;
+                // Save settings when switching sections
+                s.save_settings();
                 // Refresh statuses when switching sections
                 s.check_admin();
                 s.check_service_status();

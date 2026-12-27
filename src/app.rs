@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use rune::TextEdit;
 use crate::zapret::{ProcessAdapter, ServiceAdapter};
-use crate::config::UserLists;
+use crate::config::{UserLists, UserSettings};
 use crate::diagnostics::Diagnostics;
 
 /// Application sections for navigation
@@ -54,11 +54,27 @@ pub struct AppState {
     pub auto_update_enabled: bool,
     // P2: YouTube WS
     pub youtube_ws_mode: String,
+    // Settings persistence
+    pub settings: UserSettings,
 }
 
 impl AppState {
     pub fn new() -> Self {
         let mut state = Self::default();
+        
+        // Load user settings
+        let settings_path = UserSettings::default_path();
+        state.settings = UserSettings::load(&settings_path);
+        
+        // Restore last active section
+        state.active_section = match state.settings.last_section {
+            0 => Section::Service,
+            1 => Section::Strategies,
+            2 => Section::Settings,
+            3 => Section::Diagnostics,
+            4 => Section::Logs,
+            _ => Section::Service,
+        };
         
         // Check admin privileges
         state.check_admin();
@@ -78,6 +94,23 @@ impl AppState {
         }
         
         state
+    }
+    
+    /// Save user settings to disk
+    pub fn save_settings(&mut self) {
+        // Update settings from current state
+        self.settings.last_section = match self.active_section {
+            Section::Service => 0,
+            Section::Strategies => 1,
+            Section::Settings => 2,
+            Section::Diagnostics => 3,
+            Section::Logs => 4,
+        };
+        
+        let settings_path = UserSettings::default_path();
+        if let Err(e) = self.settings.save(&settings_path) {
+            self.log(format!("Failed to save settings: {}", e));
+        }
     }
     
     /// Reload lists from disk
