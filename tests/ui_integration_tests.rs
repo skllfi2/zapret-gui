@@ -1,0 +1,112 @@
+#[cfg(test)]
+mod tests {
+    use zapret_gui::app::{AppState, Section};
+    use std::fs;
+    use std::path::PathBuf;
+
+    #[test]
+    fn test_lists_are_loaded_from_zapret_directory() {
+        let state = AppState::new();
+        
+        // Check if lists were loaded
+        // Note: This test will pass if zapret/lists exists, fail if it doesn't
+        let exe_path = std::env::current_exe().unwrap();
+        let lists_path = exe_path.parent().unwrap().join("lists");
+        
+        if lists_path.exists() {
+            // Lists directory exists, so lists should be loaded
+            assert!(state.lists.is_some(), "UserLists should be initialized");
+            
+            // Check that at least one list has content (if files exist)
+            let list_general_path = lists_path.join("list-general.txt");
+            if list_general_path.exists() {
+                let expected_content = fs::read_to_string(list_general_path).unwrap();
+                assert_eq!(state.list_general, expected_content);
+            }
+        }
+    }
+
+    #[test]
+    fn test_section_navigation() {
+        let mut state = AppState::new();
+        
+        // Default section should be Service
+        assert_eq!(state.active_section, Section::Service);
+        
+        // Change to Strategies
+        state.active_section = Section::Strategies;
+        assert_eq!(state.active_section, Section::Strategies);
+        
+        // Change to Settings
+        state.active_section = Section::Settings;
+        assert_eq!(state.active_section, Section::Settings);
+        
+        // Change to Diagnostics
+        state.active_section = Section::Diagnostics;
+        assert_eq!(state.active_section, Section::Diagnostics);
+        
+        // Change to Logs
+        state.active_section = Section::Logs;
+        assert_eq!(state.active_section, Section::Logs);
+    }
+
+    #[test]
+    fn test_service_status_methods_exist() {
+        let mut state = AppState::new();
+        
+        // Test that service methods don't panic
+        // Note: These will likely fail without admin privileges, but shouldn't crash
+        let _ = state.install_service();
+        let _ = state.remove_service();
+        let _ = state.start_service();
+        let _ = state.stop_service();
+    }
+
+    #[test]
+    fn test_strategy_methods_exist() {
+        let mut state = AppState::new();
+        
+        // Test that strategy methods don't panic
+        let _ = state.start_strategy("general");
+        let _ = state.start_strategy("ALT");
+        let _ = state.start_strategy("FAKE");
+        let _ = state.stop_strategy();
+    }
+
+    #[test]
+    fn test_diagnostics_method_exists() {
+        let mut state = AppState::new();
+        
+        // Test that diagnostics method doesn't panic
+        state.run_diagnostics();
+        
+        // Check that output was generated (even if empty)
+        assert!(!state.diagnostics_output.is_empty() || state.logs.len() > 0);
+    }
+
+    #[test]
+    fn test_logs_methods_exist() {
+        let mut state = AppState::new();
+        
+        // Add some logs
+        state.logs.push("Test log 1".to_string());
+        state.logs.push("Test log 2".to_string());
+        
+        assert_eq!(state.logs.len(), 2);
+        
+        // Clear logs
+        state.clear_logs();
+        assert_eq!(state.logs.len(), 0);
+    }
+
+    #[test]
+    fn test_reload_lists_method_exists() {
+        let mut state = AppState::new();
+        
+        // Test that reload_lists doesn't panic
+        state.reload_lists();
+        
+        // Lists should still be in a valid state
+        // (content may be empty if files don't exist, but shouldn't panic)
+    }
+}
