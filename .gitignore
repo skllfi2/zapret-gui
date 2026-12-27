@@ -13,3 +13,10 @@ Release/
 *.userprefs
 .DS_Store
 Thumbs.db
+
+# Zapret binaries and scripts (downloaded separately)
+zapret/bin/
+zapret/lists/
+zapret/lua/
+zapret/utils/
+zapret/*.bat
