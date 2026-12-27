@@ -8,7 +8,8 @@ use rune::{Color, El, Tx, col, el, row, text, text_input, TextStyle};
 use rune::tok::{self, type_, motion};
 use anomaly_rune_ui::{
     Paint, SettingsSection, SettingsRow, StatusPill, Tone, Toast, ConfirmButton, Callout,
-    ModalPanel, ModalSheet, ModalWidth, ScrimBounds,
+    ModalPanel, ModalSheet, ModalWidth, ScrimBounds, AboutPane, UpdateStatus as AnomalyUpdateStatus,
+    Channel,
 };
 
 /// Helper to create a hover color (slightly lighter than base)
@@ -809,9 +810,22 @@ pub fn build_titlebar(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
             col().grow(1.0)
         )
         .child(
-            StatusPill::new(
-                if s.service_running { "✓ Запущен" } else { "✗ Остановлен" }
-            ).build(p)
+            row()
+                .gap(6.0)
+                .center_y()
+                .child(
+                    // Pulsing dot = "service live" breathing indicator
+                    if s.service_running {
+                        p.pulsing_dot(Tone::Success)
+                    } else {
+                        p.pulsing_dot(Tone::Muted)
+                    }
+                )
+                .child(
+                    StatusPill::new(
+                        if s.service_running { "✓ Запущен" } else { "✗ Остановлен" }
+                    ).build(p)
+                )
         )
         .child(
             StatusPill::new(
@@ -990,37 +1004,43 @@ pub fn mount_update_modal(s: &AppState, p: Paint, layer: &mut Vec<El>) {
         .mount(p, layer);
 }
 
-/// Build the about section view
+/// Map our update-check status to anomaly-rune-ui's AboutPane UpdateStatus
+fn map_update_status(status: &crate::updater::UpdateCheckStatus, updates: &[crate::updater::BinaryUpdateInfo]) -> AnomalyUpdateStatus {
+    match status {
+        crate::updater::UpdateCheckStatus::Idle => AnomalyUpdateStatus::Disabled {
+            reason: "Нажмите «Проверить обновления», чтобы найти новые версии бинарников".to_string(),
+        },
+        crate::updater::UpdateCheckStatus::Checking => AnomalyUpdateStatus::Checking,
+        crate::updater::UpdateCheckStatus::UpToDate => AnomalyUpdateStatus::UpToDate,
+        crate::updater::UpdateCheckStatus::UpdateAvailable(_) => {
+            let version = updates.first()
+                .map(|u| u.available_version.clone())
+                .unwrap_or_else(|| "новая версия".to_string());
+            AnomalyUpdateStatus::Available { version }
+        }
+        crate::updater::UpdateCheckStatus::Error(e) => AnomalyUpdateStatus::Failed {
+            reason: e.clone(),
+        },
+    }
+}
+
+/// Build the about section view (AboutPane + status + binary updates)
 pub fn build_about_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
     let version = env!("CARGO_PKG_VERSION");
     let app_name = "Zapret GUI";
-    
-    let about_section = SettingsSection::new("about", "О программе")
-        .row(
-            SettingsRow::new("app-name", "Приложение")
-                .description(app_name)
-                .build(p),
-        )
-        .row(
-            SettingsRow::new("app-version", "Версия")
-                .description(version)
-                .build(p),
-        )
-        .row(
-            SettingsRow::new("app-description", "Описание")
-                .description("Графический интерфейс для управления zapret - обходом блокировок Discord, YouTube и Telegram")
-                .build(p),
-        )
-        .row(
-            SettingsRow::new("app-author", "Автор")
-                .description("ZYD Project")
-                .build(p),
-        )
-        .row(
-            SettingsRow::new("app-license", "Лицензия")
-                .description("MIT")
-                .build(p),
-        );
+
+    let update_status = map_update_status(&s.update_check_status, &s.available_updates);
+
+    // AboutPane: app identity + update card with check/update action
+    let about_pane = AboutPane::new(app_name, version)
+        .channel(Channel::Stable)
+        .update(update_status)
+        .update_detail("Графический интерфейс для управления zapret — обход блокировок Discord, YouTube и Telegram. Автор: ZYD Project. Лицензия: MIT.")
+        .on_update(|s: &mut AppState, tx: &mut Tx| {
+            s.check_binary_updates();
+            tx.instant();
+        })
+        .build(p);
 
     let status_info = col()
         .key("status-info")
@@ -1043,7 +1063,7 @@ pub fn build_about_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
 
     col()
         .gap(16.0)
-        .child(about_section.build(p))
+        .child(about_pane)
         .child(status_info)
         .child(build_binary_updates_section(s, p, t))
 }
