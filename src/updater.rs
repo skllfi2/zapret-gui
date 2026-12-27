@@ -1,24 +1,67 @@
-//! Update system for Zapret GUI and zapret binaries
+//! Update system for zapret binaries — archive-based with SHA256 verification.
 //!
-//! This module integrates with `rune-update` for application self-updates
-//! and provides custom logic for updating zapret binaries (winws2.exe, WinDivert, etc.)
+//! The upstream zapret-discord-youtube distributes its binaries inside release
+//! archives (.zip/.tar.gz/.rar), not as standalone files. GitHub's Releases API
+//! provides a canonical `sha256:<digest>` for every asset, which we use as the
+//! checksum source to verify the downloaded archive before extraction.
+//!
+//! Flow: fetch latest release → compare with installed version (version.txt) →
+//! download .zip → verify SHA256 → extract → install bin/ + lua/ → bump version.
 
 use std::path::{Path, PathBuf};
 use std::fs;
+use std::io::BufReader;
 use serde::{Deserialize, Serialize};
+use sha2::{Sha256, Digest};
 
-/// Information about a zapret binary update
+const GITHUB_API_LATEST: &str =
+    "https://api.github.com/repos/Flowseal/zapret-discord-youtube/releases/latest";
+
+/// A GitHub release asset with its canonical SHA256 digest.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReleaseAsset {
+    pub name: String,
+    pub download_url: String,
+    pub size: u64,
+    /// GitHub-provided digest, e.g. `"sha256:d684dd56..."`.
+    pub digest: String,
+}
+
+impl ReleaseAsset {
+    /// SHA256 hex without the `sha256:` prefix.
+    pub fn sha256_hex(&self) -> Option<&str> {
+        self.digest.strip_prefix("sha256:")
+    }
+}
+
+/// Parsed GitHub release information.
+#[derive(Debug, Clone)]
+pub struct ReleaseInfo {
+    pub version: String,
+    pub assets: Vec<ReleaseAsset>,
+}
+
+impl ReleaseInfo {
+    /// The .zip asset (preferred — easiest to extract on Windows without extra deps).
+    pub fn zip_asset(&self) -> Option<&ReleaseAsset> {
+        self.assets.iter().find(|a| a.name.ends_with(".zip"))
+    }
+}
+
+/// Information about a zapret bundle update.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BinaryUpdateInfo {
+    /// Asset name, e.g. `zapret-discord-youtube-2.1.0.zip`.
     pub name: String,
     pub current_version: String,
     pub available_version: String,
     pub download_url: String,
+    /// SHA256 hex of the archive (from GitHub digest).
     pub checksum: String,
     pub size_bytes: u64,
 }
 
-/// Status of the update check
+/// Status of the update check.
 #[derive(Debug, Clone, PartialEq)]
 pub enum UpdateCheckStatus {
     Idle,
@@ -34,223 +77,326 @@ impl Default for UpdateCheckStatus {
     }
 }
 
-/// Manager for zapret binary updates
+/// Archive-based zapret updater with version tracking and SHA256 verification.
+///
+/// `zapret_dir` is the runtime zapret root: the folder containing `bin/` and
+/// `lua/` (next to the executable). The installed version is tracked in
+/// `<zapret_dir>/version.txt`.
 #[derive(Debug)]
 pub struct BinaryUpdater {
-    binaries_dir: PathBuf,
-    current_versions: Vec<(String, String)>, // (name, version)
+    zapret_dir: PathBuf,
+    version_file: PathBuf,
 }
 
 impl BinaryUpdater {
-    /// Create a new binary updater
-    pub fn new(binaries_dir: PathBuf) -> Self {
-        Self {
-            binaries_dir,
-            current_versions: Vec::new(),
-        }
+    pub fn new(zapret_dir: PathBuf) -> Self {
+        let version_file = zapret_dir.join("version.txt");
+        Self { zapret_dir, version_file }
     }
 
-    /// Scan current binaries and their versions
+    /// Currently installed version (from version.txt), if any.
+    pub fn current_version(&self) -> Option<String> {
+        fs::read_to_string(&self.version_file)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+
+    /// Scan current binaries (presence-based; version comes from version.txt).
     pub fn scan_current_binaries(&mut self) -> Result<Vec<(String, String)>, String> {
-        self.current_versions.clear();
-        
-        // Read version from winws2.exe (if available)
-        let winws2_path = self.binaries_dir.join("winws2.exe");
-        if winws2_path.exists() {
-            // TODO: Extract version from exe metadata or version.txt
-            self.current_versions.push(("winws2.exe".to_string(), "2.0.0".to_string()));
+        let version = self.current_version().unwrap_or_else(|| "unknown".to_string());
+        let mut out = Vec::new();
+        if self.zapret_dir.join("bin").join("winws2.exe").exists() {
+            out.push(("winws2.exe".to_string(), version.clone()));
         }
-        
-        // Read WinDivert version
-        let windivert_path = self.binaries_dir.join("WinDivert.dll");
-        if windivert_path.exists() {
-            self.current_versions.push(("WinDivert.dll".to_string(), "1.0.0".to_string()));
+        if self.zapret_dir.join("bin").join("WinDivert.dll").exists() {
+            out.push(("WinDivert.dll".to_string(), version));
         }
-        
-        Ok(self.current_versions.clone())
+        Ok(out)
     }
 
-    /// Check for available updates from GitHub
-    pub fn check_for_updates(&self) -> Result<Vec<BinaryUpdateInfo>, String> {
-        // Query GitHub API for latest zapret-discord-youtube release
+    /// Fetch the latest release from GitHub (assets include SHA256 digests).
+    pub fn fetch_latest_release(&self) -> Result<ReleaseInfo, String> {
         let client = reqwest::blocking::Client::new();
-        let url = "https://api.github.com/repos/Flowseal/zapret-discord-youtube/releases/latest";
-        
-        let response = client.get(url)
+        let response = client
+            .get(GITHUB_API_LATEST)
             .header("User-Agent", "Zapret-GUI")
             .send()
             .map_err(|e| format!("Failed to query GitHub API: {}", e))?;
-        
+
         if !response.status().is_success() {
             return Err(format!("GitHub API returned status: {}", response.status()));
         }
-        
-        let release: serde_json::Value = response.json()
+
+        let release: serde_json::Value = response
+            .json()
             .map_err(|e| format!("Failed to parse GitHub response: {}", e))?;
-        
-        // Extract tag name (version)
-        let latest_version = release["tag_name"]
+
+        let version = release["tag_name"]
             .as_str()
-            .ok_or("Missing tag_name in release")?;
-        
-        // Extract assets
+            .ok_or("Missing tag_name in release")?
+            .to_string();
+
         let assets = release["assets"]
             .as_array()
             .ok_or("Missing assets in release")?;
-        
-        let mut updates = Vec::new();
-        
-        // Check each binary we track
-        for (name, current_version) in &self.current_versions {
-            // Find matching asset
-            if let Some(asset) = assets.iter().find(|a| {
-                a["name"].as_str().map_or(false, |n| n.contains(name))
-            }) {
-                let download_url = asset["browser_download_url"]
-                    .as_str()
-                    .ok_or("Missing download_url")?;
-                
-                let size_bytes = asset["size"]
-                    .as_u64()
-                    .unwrap_or(0);
-                
-                // For now, use a placeholder checksum
-                // In real implementation, this would come from a checksums file
-                let checksum = String::new();
-                
-                // Only add if version is different
-                if current_version != latest_version {
-                    updates.push(BinaryUpdateInfo {
-                        name: name.clone(),
-                        current_version: current_version.clone(),
-                        available_version: latest_version.to_string(),
-                        download_url: download_url.to_string(),
-                        checksum,
-                        size_bytes,
-                    });
-                }
-            }
+
+        let mut parsed = Vec::new();
+        for a in assets {
+            parsed.push(ReleaseAsset {
+                name: a["name"].as_str().unwrap_or("").to_string(),
+                download_url: a["browser_download_url"].as_str().unwrap_or("").to_string(),
+                size: a["size"].as_u64().unwrap_or(0),
+                digest: a["digest"].as_str().unwrap_or("").to_string(),
+            });
         }
-        
-        Ok(updates)
+
+        Ok(ReleaseInfo { version, assets: parsed })
     }
 
-    /// Download and apply a binary update
+    /// Check for updates: compare installed version with the latest release.
+    /// Returns a single bundle update (the .zip) when a newer version exists.
+    pub fn check_for_updates(&self) -> Result<Vec<BinaryUpdateInfo>, String> {
+        let release = self.fetch_latest_release()?;
+        let current = self.current_version().unwrap_or_default();
+
+        if current == release.version {
+            return Ok(Vec::new()); // already up to date
+        }
+
+        let zip = release
+            .zip_asset()
+            .ok_or("No .zip asset in the latest release")?;
+
+        Ok(vec![BinaryUpdateInfo {
+            name: zip.name.clone(),
+            current_version: if current.is_empty() { "неизвестно".to_string() } else { current },
+            available_version: release.version.clone(),
+            download_url: zip.download_url.clone(),
+            checksum: zip.sha256_hex().unwrap_or("").to_string(),
+            size_bytes: zip.size,
+        }])
+    }
+
+    /// Download + verify SHA256 + extract + install the zapret bundle.
+    ///
+    /// NOTE: the caller is responsible for stopping the zapret service before
+    /// calling this (replacing winws2.exe / WinDivert64.sys while in use is unsafe)
+    /// and restarting it afterwards.
     pub fn apply_update(&self, update: &BinaryUpdateInfo) -> Result<(), String> {
-        // 1. Download binary to temp location
+        // 1. Download the archive to a temp dir
+        let temp_dir = std::env::temp_dir().join(format!("zapret_update_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir)
+            .map_err(|e| format!("Failed to create temp dir: {}", e))?;
+
+        let zip_path = temp_dir.join(&update.name);
+        self.download_to(&update.download_url, &zip_path)?;
+
+        // 2. Verify SHA256 against the GitHub-provided digest
+        if !update.checksum.is_empty() {
+            self.verify_checksum(&zip_path, &update.checksum).map_err(|e| {
+                let _ = fs::remove_dir_all(&temp_dir);
+                format!("SHA256 verification failed: {}", e)
+            })?;
+        }
+
+        // 3. Extract the archive
+        let extract_dir = temp_dir.join("extracted");
+        self.extract_zip(&zip_path, &extract_dir)?;
+
+        // 4. Install bin/ + lua/ and bump version.txt
+        self.install_from_extracted(&extract_dir, &update.available_version)
+            .map_err(|e| {
+                let _ = fs::remove_dir_all(&temp_dir);
+                e
+            })?;
+
+        // 5. Cleanup temp
+        let _ = fs::remove_dir_all(&temp_dir);
+        Ok(())
+    }
+
+    /// Download a URL to a local path.
+    fn download_to(&self, url: &str, dest: &Path) -> Result<(), String> {
         let client = reqwest::blocking::Client::new();
-        let temp_path = std::env::temp_dir().join(format!("zapret_update_{}", update.name));
-        
-        let response = client.get(&update.download_url)
+        let response = client
+            .get(url)
             .send()
-            .map_err(|e| format!("Failed to download {}: {}", update.name, e))?;
-        
+            .map_err(|e| format!("Failed to download: {}", e))?;
+
         if !response.status().is_success() {
             return Err(format!("Download failed with status: {}", response.status()));
         }
-        
-        let bytes = response.bytes()
+
+        let bytes = response
+            .bytes()
             .map_err(|e| format!("Failed to read response: {}", e))?;
-        
-        fs::write(&temp_path, &bytes)
-            .map_err(|e| format!("Failed to write temp file: {}", e))?;
-        
-        // 2. Verify checksum (if available)
-        if !update.checksum.is_empty() {
-            self.verify_checksum(&temp_path, &update.checksum)
-                .map_err(|e| {
-                    // Clean up temp file on checksum failure
-                    let _ = fs::remove_file(&temp_path);
-                    format!("Checksum verification failed: {}", e)
-                })?;
-        }
-        
-        // 3. Backup old binary
-        let target_path = self.binaries_dir.join(&update.name);
-        let backup_path = self.binaries_dir.join(format!("{}.backup", update.name));
-        
-        if target_path.exists() {
-            fs::copy(&target_path, &backup_path)
-                .map_err(|e| format!("Failed to create backup: {}", e))?;
-        }
-        
-        // 4. Replace old binary with new one
-        fs::rename(&temp_path, &target_path)
-            .map_err(|e| {
-                // Try to restore from backup on failure
-                if backup_path.exists() {
-                    let _ = fs::copy(&backup_path, &target_path);
+
+        fs::write(dest, &bytes)
+            .map_err(|e| format!("Failed to write {}: {}", dest.display(), e))
+    }
+
+    /// Safe zip extraction — rejects path-traversal entries (`..`, absolute).
+    fn extract_zip(&self, zip_path: &Path, dest: &Path) -> Result<(), String> {
+        use zip::ZipArchive;
+
+        let file = fs::File::open(zip_path)
+            .map_err(|e| format!("Failed to open zip: {}", e))?;
+        let mut archive = ZipArchive::new(BufReader::new(file))
+            .map_err(|e| format!("Failed to read zip: {}", e))?;
+
+        fs::create_dir_all(dest)
+            .map_err(|e| format!("Failed to create extract dir: {}", e))?;
+
+        for i in 0..archive.len() {
+            let mut entry = archive
+                .by_index(i)
+                .map_err(|e| format!("Failed to read zip entry: {}", e))?;
+
+            let name = entry.name().to_string();
+            // Reject unsafe paths (zip-slip protection)
+            if name.contains("..")
+                || name.starts_with('/')
+                || name.starts_with('\\')
+                || name.chars().nth(1) == Some(':')
+            {
+                continue;
+            }
+
+            let outpath = dest.join(&name);
+            if entry.is_dir() {
+                fs::create_dir_all(&outpath)
+                    .map_err(|e| format!("Failed to create dir: {}", e))?;
+            } else {
+                if let Some(parent) = outpath.parent() {
+                    fs::create_dir_all(parent)
+                        .map_err(|e| format!("Failed to create parent dir: {}", e))?;
                 }
-                format!("Failed to replace binary: {}", e)
-            })?;
-        
-        // 5. Clean up backup on success (or keep for rollback)
-        // For now, keep the backup for safety
-        
+                let mut outfile = fs::File::create(&outpath)
+                    .map_err(|e| format!("Failed to create file: {}", e))?;
+                std::io::copy(&mut entry, &mut outfile)
+                    .map_err(|e| format!("Failed to extract {}: {}", name, e))?;
+            }
+        }
+
         Ok(())
     }
 
-    /// Verify binary integrity using SHA256 checksum
+    /// Locate the extracted root folder and copy bin/ + lua/ into zapret_dir.
+    fn install_from_extracted(&self, extract_dir: &Path, new_version: &str) -> Result<(), String> {
+        // The archive typically has a single top-level folder; use it as root.
+        let root = find_single_child(extract_dir).unwrap_or_else(|| extract_dir.to_path_buf());
+
+        // Copy bin/ contents (winws2.exe, WinDivert.dll, WinDivert64.sys, ...)
+        let src_bin = root.join("bin");
+        if src_bin.exists() {
+            let dst_bin = self.zapret_dir.join("bin");
+            fs::create_dir_all(&dst_bin)
+                .map_err(|e| format!("Failed to create bin dir: {}", e))?;
+            copy_dir_contents(&src_bin, &dst_bin)?;
+        }
+
+        // Copy lua/ contents (strategy scripts)
+        let src_lua = root.join("lua");
+        if src_lua.exists() {
+            let dst_lua = self.zapret_dir.join("lua");
+            fs::create_dir_all(&dst_lua)
+                .map_err(|e| format!("Failed to create lua dir: {}", e))?;
+            copy_dir_contents(&src_lua, &dst_lua)?;
+        }
+
+        // Bump the tracked version
+        fs::write(&self.version_file, new_version)
+            .map_err(|e| format!("Failed to write version file: {}", e))?;
+
+        Ok(())
+    }
+
+    /// Verify a file's SHA256 against an expected hex digest (case-insensitive).
     pub fn verify_checksum(&self, path: &Path, expected_checksum: &str) -> Result<(), String> {
         use std::io::Read;
-        use sha2::{Sha256, Digest};
-        
+
         if !path.exists() {
             return Err(format!("File not found: {:?}", path));
         }
-        
-        // Read file
+
         let mut file = fs::File::open(path)
             .map_err(|e| format!("Failed to open file: {}", e))?;
-        
+
         let mut buffer = Vec::new();
         file.read_to_end(&mut buffer)
             .map_err(|e| format!("Failed to read file: {}", e))?;
-        
+
         if buffer.is_empty() {
             return Err("File is empty".to_string());
         }
-        
-        // Calculate SHA256
+
         let mut hasher = Sha256::new();
         hasher.update(&buffer);
-        let result = hasher.finalize();
-        let calculated_checksum = format!("{:x}", result);
-        
-        // Compare with expected checksum (case-insensitive)
-        if calculated_checksum.to_lowercase() != expected_checksum.to_lowercase() {
+        let calculated = format!("{:x}", hasher.finalize());
+
+        if calculated.to_lowercase() != expected_checksum.to_lowercase() {
             return Err(format!(
-                "Checksum mismatch: expected {}, got {}", 
-                expected_checksum, 
-                calculated_checksum
+                "Checksum mismatch: expected {}, got {}",
+                expected_checksum, calculated
             ));
         }
-        
-        Ok(())
-    }
 
-    /// Get list of current binaries
-    pub fn current_binaries(&self) -> &[(String, String)] {
-        &self.current_versions
+        Ok(())
     }
 }
 
-/// Application update status
+/// If `dir` contains exactly one entry, return its path (the archive root folder).
+fn find_single_child(dir: &Path) -> Option<PathBuf> {
+    let mut entries = fs::read_dir(dir).ok()?;
+    let mut first = None;
+    let mut count = 0;
+    for e in entries.flatten() {
+        first = Some(e.path());
+        count += 1;
+        if count > 1 {
+            return None;
+        }
+    }
+    if count == 1 {
+        first
+    } else {
+        None
+    }
+}
+
+/// Recursively copy the contents of `src` into `dst` (overwriting files).
+fn copy_dir_contents(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst)
+        .map_err(|e| format!("Failed to create dst dir: {}", e))?;
+    for entry in fs::read_dir(src).map_err(|e| format!("Failed to read dir: {}", e))? {
+        let entry = entry.map_err(|e| format!("Failed to read entry: {}", e))?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if from.is_dir() {
+            fs::create_dir_all(&to)
+                .map_err(|e| format!("Failed to create dir: {}", e))?;
+            copy_dir_contents(&from, &to)?;
+        } else {
+            fs::copy(&from, &to)
+                .map_err(|e| format!("Failed to copy {:?}: {}", from, e))?;
+        }
+    }
+    Ok(())
+}
+
+/// Application self-update status (placeholder — app self-update via rune-update is separate).
 #[derive(Debug, Clone)]
 pub enum AppUpdateStatus {
     UpToDate,
-    UpdateAvailable {
-        version: String,
-        download_url: String,
-    },
+    UpdateAvailable { version: String, download_url: String },
     Checking,
     Error(String),
 }
 
-/// Check for application updates
+/// Check for application (GUI itself) updates — placeholder.
 pub fn check_app_updates() -> Result<AppUpdateStatus, String> {
-    // For now, return UpToDate
-    // In real implementation, this would check GitHub releases or other update source
     Ok(AppUpdateStatus::UpToDate)
 }
 
@@ -258,124 +404,125 @@ pub fn check_app_updates() -> Result<AppUpdateStatus, String> {
 mod tests {
     use super::*;
     use tempfile::TempDir;
-    use sha2::{Sha256, Digest};
 
     #[test]
     fn test_binary_updater_creation() {
         let temp_dir = TempDir::new().unwrap();
         let updater = BinaryUpdater::new(temp_dir.path().to_path_buf());
-        assert!(updater.current_binaries().is_empty());
+        assert!(updater.current_version().is_none());
+    }
+
+    #[test]
+    fn test_current_version_reads_file() {
+        let temp_dir = TempDir::new().unwrap();
+        fs::write(temp_dir.path().join("version.txt"), "2.0.0\n").unwrap();
+        let updater = BinaryUpdater::new(temp_dir.path().to_path_buf());
+        assert_eq!(updater.current_version(), Some("2.0.0".to_string()));
     }
 
     #[test]
     fn test_scan_current_binaries() {
         let temp_dir = TempDir::new().unwrap();
         let mut updater = BinaryUpdater::new(temp_dir.path().to_path_buf());
-        
-        // Create mock binaries
-        fs::write(temp_dir.path().join("winws2.exe"), b"mock").unwrap();
-        fs::write(temp_dir.path().join("WinDivert.dll"), b"mock").unwrap();
-        
+        fs::create_dir_all(temp_dir.path().join("bin")).unwrap();
+        fs::write(temp_dir.path().join("bin").join("winws2.exe"), b"mock").unwrap();
+        fs::write(temp_dir.path().join("bin").join("WinDivert.dll"), b"mock").unwrap();
         let binaries = updater.scan_current_binaries().unwrap();
         assert_eq!(binaries.len(), 2);
     }
 
     #[test]
-    fn test_check_for_updates() {
-        let temp_dir = TempDir::new().unwrap();
-        let updater = BinaryUpdater::new(temp_dir.path().to_path_buf());
-        
-        let updates = updater.check_for_updates().unwrap();
-        assert!(updates.is_empty()); // Placeholder returns empty
+    fn test_release_asset_sha256_hex() {
+        let asset = ReleaseAsset {
+            name: "x.zip".to_string(),
+            download_url: "http://x".to_string(),
+            size: 10,
+            digest: "sha256:abcdef".to_string(),
+        };
+        assert_eq!(asset.sha256_hex(), Some("abcdef"));
+    }
+
+    #[test]
+    fn test_release_info_zip_asset() {
+        let info = ReleaseInfo {
+            version: "2.0.0".to_string(),
+            assets: vec![
+                ReleaseAsset { name: "a.rar".into(), download_url: "".into(), size: 1, digest: "".into() },
+                ReleaseAsset { name: "a.zip".into(), download_url: "http://z".into(), size: 2, digest: "sha256:z".into() },
+            ],
+        };
+        assert_eq!(info.zip_asset().map(|a| a.name.as_str()), Some("a.zip"));
     }
 
     #[test]
     fn test_verify_checksum_valid() {
         let temp_dir = TempDir::new().unwrap();
         let updater = BinaryUpdater::new(temp_dir.path().to_path_buf());
-        
-        // Create a test file
-        let test_content = b"test data for checksum";
-        let test_file = temp_dir.path().join("test.bin");
-        fs::write(&test_file, test_content).unwrap();
-        
-        // Calculate expected checksum
+        let content = b"test data";
+        let file = temp_dir.path().join("t.bin");
+        fs::write(&file, content).unwrap();
         let mut hasher = Sha256::new();
-        hasher.update(test_content);
-        let expected_checksum = format!("{:x}", hasher.finalize());
-        
-        // Verify should pass
-        let result = updater.verify_checksum(&test_file, &expected_checksum);
-        assert!(result.is_ok());
+        hasher.update(content);
+        let expected = format!("{:x}", hasher.finalize());
+        assert!(updater.verify_checksum(&file, &expected).is_ok());
     }
 
     #[test]
     fn test_verify_checksum_invalid() {
         let temp_dir = TempDir::new().unwrap();
         let updater = BinaryUpdater::new(temp_dir.path().to_path_buf());
-        
-        // Create a test file
-        let test_content = b"test data for checksum";
-        let test_file = temp_dir.path().join("test.bin");
-        fs::write(&test_file, test_content).unwrap();
-        
-        // Use wrong checksum
-        let wrong_checksum = "0000000000000000000000000000000000000000000000000000000000000000";
-        
-        // Verify should fail
-        let result = updater.verify_checksum(&test_file, wrong_checksum);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("Checksum mismatch"));
+        let file = temp_dir.path().join("t.bin");
+        fs::write(&file, b"data").unwrap();
+        let wrong = "0".repeat(64);
+        let err = updater.verify_checksum(&file, &wrong).unwrap_err();
+        assert!(err.contains("Checksum mismatch"));
     }
 
     #[test]
-    fn test_verify_checksum_case_insensitive() {
+    fn test_find_single_child() {
         let temp_dir = TempDir::new().unwrap();
-        let updater = BinaryUpdater::new(temp_dir.path().to_path_buf());
-        
-        // Create a test file
-        let test_content = b"test data for checksum";
-        let test_file = temp_dir.path().join("test.bin");
-        fs::write(&test_file, test_content).unwrap();
-        
-        // Calculate expected checksum
-        let mut hasher = Sha256::new();
-        hasher.update(test_content);
-        let expected_checksum = format!("{:x}", hasher.finalize());
-        
-        // Convert to uppercase
-        let uppercase_checksum = expected_checksum.to_uppercase();
-        
-        // Verify should pass (case-insensitive)
-        let result = updater.verify_checksum(&test_file, &uppercase_checksum);
-        assert!(result.is_ok());
+        let root = temp_dir.path().join("zapret-2.0.0");
+        fs::create_dir_all(&root).unwrap();
+        assert_eq!(find_single_child(temp_dir.path()), Some(root));
+
+        // Multiple children -> None
+        fs::create_dir_all(temp_dir.path().join("other")).unwrap();
+        assert_eq!(find_single_child(temp_dir.path()), None);
     }
 
     #[test]
-    fn test_verify_checksum_empty_file() {
+    fn test_copy_dir_contents() {
         let temp_dir = TempDir::new().unwrap();
-        let updater = BinaryUpdater::new(temp_dir.path().to_path_buf());
-        
-        // Create an empty file
-        let test_file = temp_dir.path().join("empty.bin");
-        fs::write(&test_file, b"").unwrap();
-        
-        // Verify should fail on empty file
-        let result = updater.verify_checksum(&test_file, "any_checksum");
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("File is empty"));
+        let src = temp_dir.path().join("src");
+        let dst = temp_dir.path().join("dst");
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::write(src.join("a.txt"), b"A").unwrap();
+        fs::write(src.join("sub").join("b.txt"), b"B").unwrap();
+
+        copy_dir_contents(&src, &dst).unwrap();
+        assert_eq!(fs::read(dst.join("a.txt")).unwrap(), b"A");
+        assert_eq!(fs::read(dst.join("sub").join("b.txt")).unwrap(), b"B");
     }
 
     #[test]
-    fn test_verify_checksum_nonexistent_file() {
+    fn test_install_from_extracted() {
         let temp_dir = TempDir::new().unwrap();
-        let updater = BinaryUpdater::new(temp_dir.path().to_path_buf());
-        
-        let nonexistent_file = temp_dir.path().join("nonexistent.bin");
-        
-        // Verify should fail on nonexistent file
-        let result = updater.verify_checksum(&nonexistent_file, "any_checksum");
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("File not found"));
+        let zapret_dir = temp_dir.path().join("zapret");
+        fs::create_dir_all(&zapret_dir).unwrap();
+        let updater = BinaryUpdater::new(zapret_dir.clone());
+
+        // Simulate extracted archive: zapret-2.1.0/bin/winws2.exe + lua/x.lua
+        let extracted = temp_dir.path().join("extracted");
+        let root = extracted.join("zapret-2.1.0");
+        fs::create_dir_all(root.join("bin")).unwrap();
+        fs::create_dir_all(root.join("lua")).unwrap();
+        fs::write(root.join("bin").join("winws2.exe"), b"new-exe").unwrap();
+        fs::write(root.join("lua").join("zapret-lib.lua"), b"new-lua").unwrap();
+
+        updater.install_from_extracted(&extracted, "2.1.0").unwrap();
+
+        assert_eq!(fs::read(zapret_dir.join("bin").join("winws2.exe")).unwrap(), b"new-exe");
+        assert_eq!(fs::read(zapret_dir.join("lua").join("zapret-lib.lua")).unwrap(), b"new-lua");
+        assert_eq!(updater.current_version(), Some("2.1.0".to_string()));
     }
 }

@@ -680,16 +680,25 @@ impl AppState {
         self.last_error = None;
     }
 
-    /// Initialize binary updater
+    /// Initialize binary updater.
+    ///
+    /// At runtime the zapret root is the executable's directory (it contains
+    /// `bin/` and `lua/`, copied there by build.rs). The installed version is
+    /// tracked in `<exe_dir>/version.txt`, seeded with the bundled version.
     pub fn init_binary_updater(&mut self) {
         if let Ok(exe_path) = std::env::current_exe() {
             if let Some(parent) = exe_path.parent() {
-                let bin_path = parent.join("bin");
-                if bin_path.exists() {
-                    self.binary_updater = Some(BinaryUpdater::new(bin_path));
-                    if let Ok(binaries) = self.binary_updater.as_mut().unwrap().scan_current_binaries() {
-                        self.log(format!("Found {} binaries", binaries.len()));
-                    }
+                let zapret_dir = parent.to_path_buf();
+                let version_file = zapret_dir.join("version.txt");
+
+                // Seed version.txt with the bundled zapret version if missing
+                if !version_file.exists() {
+                    let _ = std::fs::write(&version_file, "2.0.0");
+                }
+
+                self.binary_updater = Some(BinaryUpdater::new(zapret_dir));
+                if let Ok(binaries) = self.binary_updater.as_mut().unwrap().scan_current_binaries() {
+                    self.log(format!("Found {} zapret binaries", binaries.len()));
                 }
             }
         }
@@ -731,42 +740,66 @@ impl AppState {
         self.set_loading(false, "");
     }
 
-    /// Apply a binary update
+    /// Apply a binary update.
+    ///
+    /// Stops the zapret service first (replacing winws2.exe / WinDivert64.sys
+    /// while in use is unsafe), downloads + verifies SHA256 + extracts +
+    /// installs the new bundle, then restarts the service if it was running.
     pub fn apply_binary_update(&mut self, index: usize) -> Result<(), String> {
         if index >= self.available_updates.len() {
             return Err("Invalid update index".to_string());
         }
-        
+
         let update = self.available_updates[index].clone();
         self.set_loading(true, format!("Обновление {}...", update.name));
-        
+
+        // Stop the service before replacing binaries
+        let was_running = self.service_running;
+        if was_running {
+            self.log("Остановка службы перед обновлением...");
+            let _ = self.stop_service();
+        }
+
         // Take ownership temporarily to avoid borrow issues
         let updater = self.binary_updater.take();
-        
+
         if let Some(mut updater) = updater {
-            match updater.apply_update(&update) {
+            let result = updater.apply_update(&update);
+            self.binary_updater = Some(updater);
+
+            match result {
                 Ok(_) => {
-                    self.log(format!("Binary {} updated successfully", update.name));
+                    self.log(format!("Zapret bundle {} установлен", update.name));
                     self.available_updates.remove(index);
-                    self.set_error(format!("{} обновлён успешно", update.name));
-                    
+                    self.set_error(format!("Zapret обновлён до {}", update.available_version));
+
                     // Rescan binaries after update
-                    if let Err(e) = updater.scan_current_binaries() {
-                        self.log(format!("Warning: failed to rescan binaries: {}", e));
+                    if let Some(u) = self.binary_updater.as_mut() {
+                        if let Err(e) = u.scan_current_binaries() {
+                            self.log(format!("Warning: failed to rescan binaries: {}", e));
+                        }
                     }
                 }
                 Err(e) => {
-                    self.set_error(format!("Ошибка обновления {}: {}", update.name, e));
-                    // Put it back before returning
-                    self.binary_updater = Some(updater);
+                    self.set_error(format!("Ошибка обновления: {}", e));
+                    // Restart service if we stopped it and the update failed
+                    if was_running {
+                        let _ = self.start_service();
+                        self.check_service_status();
+                    }
                     self.set_loading(false, "");
                     return Err(e);
                 }
             }
-            // Put it back
-            self.binary_updater = Some(updater);
         }
-        
+
+        // Restart the service if it was running before the update
+        if was_running {
+            self.log("Запуск службы после обновления...");
+            let _ = self.start_service();
+            self.check_service_status();
+        }
+
         self.set_loading(false, "");
         Ok(())
     }
