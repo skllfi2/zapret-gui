@@ -23,6 +23,7 @@ pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El 
         .fill(if s.service_installed { t.control_off } else { tok::accent(0, true) })
         .hover_fill(hover_color(t.control_off))
         .motion(motion::SNAP)
+        .help("Установить службу zapret для автоматического обхода блокировок")
         .on_press(|s: &mut AppState| {
             if let Err(e) = s.install_service() {
                 eprintln!("Error installing service: {}", e);
@@ -44,6 +45,11 @@ pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El 
         .radius(8.0)
         .fill(if s.pending_remove_confirmation { tok::accent(1, true) } else { t.control_off })
         .motion(motion::SNAP)
+        .help(if s.pending_remove_confirmation {
+            "Нажмите ещё раз для подтверждения удаления"
+        } else {
+            "Удалить службу zapret из системы"
+        })
         .on_press(|s: &mut AppState| {
             if let Err(e) = s.remove_service() {
                 eprintln!("Error removing service: {}", e);
@@ -65,6 +71,7 @@ pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El 
         .radius(8.0)
         .fill(if s.service_running { t.control_off } else { tok::accent(0, true) })
         .motion(motion::SNAP)
+        .help("Запустить службу zapret")
         .on_press(|s: &mut AppState| {
             if let Err(e) = s.start_service() {
                 eprintln!("Error starting service: {}", e);
@@ -86,6 +93,7 @@ pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El 
         .radius(8.0)
         .fill(if s.service_running { tok::accent(0, true) } else { t.control_off })
         .motion(motion::SNAP)
+        .help("Остановить службу zapret")
         .on_press(|s: &mut AppState| {
             if let Err(e) = s.stop_service() {
                 eprintln!("Error stopping service: {}", e);
@@ -150,6 +158,7 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
         .radius(8.0)
         .fill(tok::accent(0, true))
         .motion(motion::SNAP)
+        .help("Запустить стратегию general (базовая)")
         .on_press(|s: &mut AppState| {
             if let Err(e) = s.start_strategy("general") {
                 eprintln!("Error starting strategy: {}", e);
@@ -171,6 +180,7 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
         .radius(8.0)
         .fill(tok::accent(0, true))
         .motion(motion::SNAP)
+        .help("Запустить альтернативную стратегию ALT")
         .on_press(|s: &mut AppState| {
             if let Err(e) = s.start_strategy("ALT") {
                 eprintln!("Error starting strategy: {}", e);
@@ -192,6 +202,7 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
         .radius(8.0)
         .fill(tok::accent(0, true))
         .motion(motion::SNAP)
+        .help("Запустить стратегию FAKE (обход DPI)")
         .on_press(|s: &mut AppState| {
             if let Err(e) = s.start_strategy("FAKE") {
                 eprintln!("Error starting strategy: {}", e);
@@ -298,21 +309,41 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
     };
 
     // P0: Filter toggles (with auto-restart if service is running)
-    let game_filter_btn = make_btn(
-        "toggle-game-filter",
-        "🎮",
-        if s.game_filter_enabled { "Game Filter: ВКЛ" } else { "Game Filter: ВЫКЛ" },
-        s.game_filter_enabled,
-        |s: &mut AppState| s.toggle_game_filter_with_restart(),
-    );
+    let game_filter_btn = el()
+        .key("toggle-game-filter")
+        .size(200.0, 44.0)
+        .radius(8.0)
+        .fill(if s.game_filter_enabled { tok::accent(0, true) } else { t.control_off })
+        .motion(motion::SNAP)
+        .help("Фильтр игрового трафика (UDP/TCP порты > 1023). Перезапустит службу при изменении.")
+        .on_press(|s: &mut AppState| s.toggle_game_filter_with_restart())
+        .child(
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(text("🎮").font(type_::BODY).color(t.text))
+                .child(text(if s.game_filter_enabled { "Game Filter: ВКЛ" } else { "Game Filter: ВЫКЛ" })
+                    .font(type_::BODY)
+                    .color(t.text))
+        );
 
-    let ipset_filter_btn = make_btn(
-        "toggle-ipset-filter",
-        "📡",
-        if s.ipset_filter_enabled { "IPSet Filter: ВКЛ" } else { "IPSet Filter: ВЫКЛ" },
-        s.ipset_filter_enabled,
-        |s: &mut AppState| s.toggle_ipset_filter_with_restart(),
-    );
+    let ipset_filter_btn = el()
+        .key("toggle-ipset-filter")
+        .size(200.0, 44.0)
+        .radius(8.0)
+        .fill(if s.ipset_filter_enabled { tok::accent(0, true) } else { t.control_off })
+        .motion(motion::SNAP)
+        .help("Фильтр по IP наборам из ipset-all.txt. Перезапустит службу при изменении.")
+        .on_press(|s: &mut AppState| s.toggle_ipset_filter_with_restart())
+        .child(
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(text("📡").font(type_::BODY).color(t.text))
+                .child(text(if s.ipset_filter_enabled { "IPSet Filter: ВКЛ" } else { "IPSet Filter: ВЫКЛ" })
+                    .font(type_::BODY)
+                    .color(t.text))
+        );
 
     // P0: List editing
     let edit_general_btn = make_btn(
