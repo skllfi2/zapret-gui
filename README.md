@@ -68,22 +68,34 @@
 8. **UI: настройки** — редактирование user-листов и hosts
 9. **Диагностика** — кнопка "Run Diagnostics", вывод результатов
 
-### Требуется от пользователя
+### Бинарники zapret
 
-Для полноценной работы необходимо заполнить папку `zapret/` бинарниками из
-[flowseal/zapret-discord-youtube](https://github.com/flowseal/zapret-discord-youtube/releases/latest):
+✅ **Установлены** из релиза [flowseal/zapret-discord-youtube 2.0.0](https://github.com/Flowseal/zapret-discord-youtube/releases/tag/2.0.0):
 
-```bash
-# Скачать и распаковать релиз в zapret/
-# Или клонировать репозиторий:
-git clone https://github.com/flowseal/zapret-discord-youtube.git temp
-cp -r temp/bin zapret/
-cp -r temp/lua zapret/
-cp temp/list-*.txt zapret/
-cp temp/ipset-*.txt zapret/
-cp -r temp/utils zapret/
-rm -rf temp
 ```
+zapret/
+├── bin/
+│   ├── winws2.exe (657 KB)
+│   ├── WinDivert.dll (47 KB)
+│   ├── WinDivert64.sys (94 KB)
+│   ├── cygwin1.dll
+│   └── *.bin (fake packets для стратегий)
+├── lua/
+│   ├── zapret-lib.lua (96 KB)
+│   ├── zapret-antidpi.lua (53 KB)
+│   └── *.lua (остальные скрипты)
+├── lists/
+│   ├── list-general.txt
+│   ├── list-exclude.txt
+│   ├── ipset-all.txt
+│   └── ipset-exclude.txt
+├── utils/
+├── general.bat
+├── service.bat
+└── general (ALT).bat, general (FAKE TLS AUTO).bat, etc.
+```
+
+Файлы добавлены в `.gitignore` и не коммитятся в репозиторий.
 
 ## Откат
 
