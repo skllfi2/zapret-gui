@@ -42,7 +42,7 @@ pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El 
         .key("remove-service")
         .size(200.0, 44.0)
         .radius(8.0)
-        .fill(t.control_off)
+        .fill(if s.pending_remove_confirmation { tok::accent(1, true) } else { t.control_off })
         .motion(motion::SNAP)
         .on_press(|s: &mut AppState| {
             if let Err(e) = s.remove_service() {
@@ -53,8 +53,8 @@ pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El 
             row()
                 .gap(8.0)
                 .center_y()
-                .child(text("🗑️").font(type_::BODY).color(t.text))
-                .child(text("Удалить службу")
+                .child(text(if s.pending_remove_confirmation { "⚠️" } else { "🗑️" }).font(type_::BODY).color(t.text))
+                .child(text(if s.pending_remove_confirmation { "Подтвердите удаление!" } else { "Удалить службу" })
                     .font(type_::BODY)
                     .color(t.text))
         );

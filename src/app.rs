@@ -56,6 +56,8 @@ pub struct AppState {
     pub youtube_ws_mode: String,
     // Settings persistence
     pub settings: UserSettings,
+    // Confirmation for destructive actions
+    pub pending_remove_confirmation: bool,
 }
 
 impl AppState {
@@ -338,8 +340,18 @@ impl AppState {
         }
     }
 
-    /// Remove zapret service
+    /// Remove zapret service (requires confirmation)
     pub fn remove_service(&mut self) -> Result<(), String> {
+        // Require confirmation
+        if !self.pending_remove_confirmation {
+            self.pending_remove_confirmation = true;
+            self.log("WARNING: Click 'Remove Service' again to confirm deletion");
+            return Ok(());
+        }
+        
+        // Reset confirmation flag
+        self.pending_remove_confirmation = false;
+        
         match ServiceAdapter::remove_service("zapret") {
             Ok(_) => {
                 self.log("Service 'zapret' removed successfully");
@@ -351,6 +363,12 @@ impl AppState {
                 Err(e.to_string())
             }
         }
+    }
+
+    /// Cancel pending remove confirmation
+    pub fn cancel_remove_confirmation(&mut self) {
+        self.pending_remove_confirmation = false;
+        self.log("Remove service operation cancelled");
     }
 
     /// Start the zapret service
