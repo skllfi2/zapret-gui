@@ -21,7 +21,7 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let dark = Some(true); // TODO: make configurable
     let p = Paint::from_cx(cx, dark, DensityProfile::Utility);
 
-    // Create settings section for zapret
+    // Service status section
     let service_section = SettingsSection::new("service", "Служба")
         .row(
             SettingsRow::new("service-status", "Статус службы")
@@ -35,7 +35,6 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                     "Не установлена"
                 })
                 .switch(s.service_running, |s: &mut AppState, on| {
-                    // TODO: implement service start/stop
                     s.service_running = on;
                 })
                 .build(p),
@@ -50,10 +49,40 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .build(p),
         );
 
+    // Strategy control section
     let strategy_section = SettingsSection::new("strategies", "Стратегии обхода")
         .row(
             SettingsRow::new("current-strategy", "Активная стратегия")
                 .description(s.active_strategy.as_deref().unwrap_or("Не выбрана"))
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("strategy-general", "Стратегия: general")
+                .description("Базовая стратегия обхода")
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("strategy-alt", "Стратегия: ALT")
+                .description("Альтернативная стратегия")
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("strategy-fake", "Стратегия: FAKE")
+                .description("FAKE стратегия для обхода DPI")
+                .build(p),
+        );
+
+    // Logs section
+    let logs_text = if s.logs.is_empty() {
+        "Логи пусты".to_string()
+    } else {
+        s.logs.join("\n")
+    };
+
+    let logs_section = SettingsSection::new("logs", "Логи")
+        .row(
+            SettingsRow::new("logs-output", "Вывод")
+                .description(&logs_text)
                 .build(p),
         );
 
@@ -61,5 +90,6 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     page(p, "zapret-gui", [
         service_section.build(p),
         strategy_section.build(p),
+        logs_section.build(p),
     ])
 }

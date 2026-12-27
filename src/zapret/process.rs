@@ -1,4 +1,4 @@
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 /// Adapter for running zapret processes (winws2.exe, service.bat, etc.)
 pub struct ProcessAdapter {
@@ -10,7 +10,7 @@ impl ProcessAdapter {
         Self { bin_path }
     }
 
-    /// Run a strategy with winws2.exe
+    /// Run a strategy with winws2.exe (blocking)
     pub fn run_strategy(&self, args: &[String]) -> Result<ProcessOutput, ProcessError> {
         let output = Command::new(&self.bin_path)
             .args(args)
@@ -24,6 +24,18 @@ impl ProcessAdapter {
             stderr: String::from_utf8_lossy(&output.stderr).to_string(),
             success: output.status.success(),
         })
+    }
+
+    /// Spawn a strategy with winws2.exe (non-blocking, returns child process)
+    pub fn spawn_strategy(&self, args: &[String]) -> Result<Child, ProcessError> {
+        let child = Command::new(&self.bin_path)
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| ProcessError::Spawn(e))?;
+
+        Ok(child)
     }
 
     /// Run service.bat with a command
