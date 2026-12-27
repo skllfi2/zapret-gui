@@ -53,6 +53,20 @@ impl UserSettings {
             .and_then(|p| p.parent().map(|p| p.join("zapret-gui-settings.json")))
             .unwrap_or_else(|| PathBuf::from("zapret-gui-settings.json"))
     }
+
+    /// Export settings to a specific file
+    pub fn export_to(&self, path: &Path) -> Result<(), SettingsError> {
+        self.save(path)
+    }
+
+    /// Import settings from a specific file
+    pub fn import_from(path: &Path) -> Result<Self, SettingsError> {
+        let content = fs::read_to_string(path)
+            .map_err(|e| SettingsError::Io(e))?;
+        
+        serde_json::from_str(&content)
+            .map_err(|e| SettingsError::Serialize(e.to_string()))
+    }
 }
 
 /// Settings errors

@@ -1,5 +1,5 @@
 use std::process::Child;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use rune::TextEdit;
 use crate::zapret::{ProcessAdapter, ServiceAdapter};
@@ -112,6 +112,47 @@ impl AppState {
         let settings_path = UserSettings::default_path();
         if let Err(e) = self.settings.save(&settings_path) {
             self.log(format!("Failed to save settings: {}", e));
+        }
+    }
+
+    /// Export settings to a specific file
+    pub fn export_settings(&mut self, path: &Path) -> Result<(), String> {
+        // Update settings from current state before export
+        self.settings.last_section = match self.active_section {
+            Section::Service => 0,
+            Section::Strategies => 1,
+            Section::Settings => 2,
+            Section::Diagnostics => 3,
+            Section::Logs => 4,
+        };
+        
+        self.settings.export_to(path)
+            .map_err(|e| format!("Failed to export settings: {}", e))
+    }
+
+    /// Import settings from a specific file
+    pub fn import_settings(&mut self, path: &Path) -> Result<(), String> {
+        match UserSettings::import_from(path) {
+            Ok(settings) => {
+                self.settings = settings;
+                
+                // Restore active section
+                self.active_section = match self.settings.last_section {
+                    0 => Section::Service,
+                    1 => Section::Strategies,
+                    2 => Section::Settings,
+                    3 => Section::Diagnostics,
+                    4 => Section::Logs,
+                    _ => Section::Service,
+                };
+                
+                self.log("Settings imported successfully");
+                Ok(())
+            }
+            Err(e) => {
+                self.log(format!("Failed to import settings: {}", e));
+                Err(format!("Failed to import settings: {}", e))
+            }
         }
     }
     
