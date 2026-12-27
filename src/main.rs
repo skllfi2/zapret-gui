@@ -56,6 +56,12 @@ fn main() {
             tx.instant();
             return true;
         }
+        // Ctrl+K toggle command palette
+        if ev.is_command('k') {
+            s.palette.toggle();
+            tx.instant();
+            return true;
+        }
         // Escape clears error
         if ev.key == Key::Escape && s.last_error.is_some() {
             s.clear_error();
@@ -161,9 +167,10 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         )
         .child(status_bar);
 
-    // Mount overlay layer (modal + toasts) above the window
+    // Mount overlay layer (modal + palette + toasts) above the window
     let mut layer: Vec<El> = Vec::new();
     views::mount_update_modal(s, p, &mut layer);
+    views::mount_command_palette(s, p, &mut layer);
     ToastOverlay::new(&s.toasts, |s: &mut AppState| &mut s.toasts)
         .on_action(|_s: &mut AppState, _toast_id, _action_id, _tx| {
             // toast auto-dismisses after action

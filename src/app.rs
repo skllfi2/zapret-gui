@@ -2,7 +2,7 @@ use std::process::Child;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use rune::TextEdit;
-use anomaly_rune_ui::{ToastHost, ConfirmState};
+use anomaly_rune_ui::{ToastHost, ConfirmState, PaletteState};
 use crate::zapret::{ProcessAdapter, ServiceAdapter};
 use crate::config::{UserLists, UserSettings};
 use crate::diagnostics::Diagnostics;
@@ -84,6 +84,8 @@ pub struct AppState {
     pub remove_state: ConfirmState,
     // UI: modal confirming a binary update (index into available_updates)
     pub pending_update: Option<usize>,
+    // UI: command palette (Ctrl+K quick jump)
+    pub palette: PaletteState,
 }
 
 impl AppState {

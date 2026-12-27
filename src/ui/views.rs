@@ -9,7 +9,7 @@ use rune::tok::{self, type_, motion};
 use anomaly_rune_ui::{
     Paint, SettingsSection, SettingsRow, StatusPill, Tone, Toast, ConfirmButton, Callout,
     ModalPanel, ModalSheet, ModalWidth, ScrimBounds, AboutPane, UpdateStatus as AnomalyUpdateStatus,
-    Channel,
+    Channel, CommandPalette, PaletteItem,
 };
 
 /// Helper to create a hover color (slightly lighter than base)
@@ -1002,6 +1002,68 @@ pub fn mount_update_modal(s: &AppState, p: Paint, layer: &mut Vec<El>) {
             s.pending_update = None;
         })
         .mount(p, layer);
+}
+
+/// Mount the command palette (Ctrl+K quick jump) when open.
+/// Items: section navigation + common commands.
+pub fn mount_command_palette(s: &AppState, p: Paint, layer: &mut Vec<El>) {
+    if !s.palette.is_open() {
+        return;
+    }
+
+    let items = vec![
+        // Section navigation
+        PaletteItem::new("section-service", "Служба", "Разделы"),
+        PaletteItem::new("section-strategies", "Стратегии", "Разделы"),
+        PaletteItem::new("section-settings", "Настройки", "Разделы"),
+        PaletteItem::new("section-diagnostics", "Диагностика", "Разделы"),
+        PaletteItem::new("section-logs", "Логи", "Разделы"),
+        PaletteItem::new("section-about", "О программе", "Разделы"),
+        // Commands
+        PaletteItem::new("cmd-refresh", "Обновить статусы", "Команды"),
+        PaletteItem::new("cmd-clear-logs", "Очистить логи", "Команды"),
+        PaletteItem::new("cmd-check-updates", "Проверить обновления", "Команды"),
+        PaletteItem::new("cmd-toggle-theme", "Переключить тему", "Команды"),
+    ];
+
+    CommandPalette::new(
+        &s.palette,
+        items,
+        |s: &mut AppState| &mut s.palette,
+        |s: &mut AppState, id: &str, tx: &mut Tx| {
+            match id {
+                "section-service" => s.active_section = Section::Service,
+                "section-strategies" => s.active_section = Section::Strategies,
+                "section-settings" => s.active_section = Section::Settings,
+                "section-diagnostics" => s.active_section = Section::Diagnostics,
+                "section-logs" => s.active_section = Section::Logs,
+                "section-about" => s.active_section = Section::About,
+                "cmd-refresh" => s.refresh_statuses(),
+                "cmd-clear-logs" => s.clear_logs(),
+                "cmd-check-updates" => s.check_binary_updates(),
+                "cmd-toggle-theme" => {
+                    let next = !s.dark.unwrap_or(cx_system_dark_default());
+                    s.dark = Some(next);
+                    tx.set_color_scheme(if next {
+                        rune::ColorScheme::Dark
+                    } else {
+                        rune::ColorScheme::Light
+                    });
+                }
+                _ => {}
+            }
+            s.save_settings();
+            s.palette.close();
+            tx.instant();
+        },
+    )
+    .placeholder("Команда или раздел...")
+    .mount(p, layer);
+}
+
+/// Default dark preference when state is None (follow OS -> default dark for this app)
+fn cx_system_dark_default() -> bool {
+    true
 }
 
 /// Map our update-check status to anomaly-rune-ui's AboutPane UpdateStatus
