@@ -844,6 +844,97 @@ pub fn build_titlebar(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
         )
 }
 
+/// Build binary updates section
+fn build_binary_updates_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
+    let check_updates_btn = el()
+        .key("check-binary-updates")
+        .size(200.0, 44.0)
+        .radius(8.0)
+        .fill(tok::accent(0, true))
+        .motion(motion::SNAP)
+        .help("Проверить наличие обновлений для бинарников zapret")
+        .on_press(|s: &mut AppState| {
+            s.check_binary_updates();
+        })
+        .child(
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(text("🔄").font(type_::BODY).color(t.text))
+                .child(text("Проверить обновления")
+                    .font(type_::BODY)
+                    .color(t.text))
+        );
+
+    let updates_list = if s.available_updates.is_empty() {
+        el().key("no-updates")
+    } else {
+        col()
+            .key("updates-list")
+            .w_full()
+            .gap(8.0)
+            .children(s.available_updates.iter().enumerate().map(|(idx, update)| {
+                let update_btn = el()
+                    .key(format!("apply-update-{}", idx))
+                    .size(150.0, 36.0)
+                    .radius(6.0)
+                    .fill(tok::accent(0, true))
+                    .motion(motion::SNAP)
+                    .help(format!("Обновить {} до версии {}", update.name, update.available_version))
+                    .on_press(move |s: &mut AppState| {
+                        if let Err(e) = s.apply_binary_update(idx) {
+                            eprintln!("Error applying update: {}", e);
+                        }
+                    })
+                    .child(
+                        text("Обновить")
+                            .font(type_::BODY)
+                            .color(t.text)
+                    );
+
+                col()
+                    .key(format!("update-item-{}", idx))
+                    .w_full()
+                    .gap(4.0)
+                    .child(
+                        text(format!("{}: {} → {}", 
+                            update.name, 
+                            update.current_version, 
+                            update.available_version))
+                            .font(type_::BODY)
+                            .color(t.text)
+                    )
+                    .child(update_btn)
+            }))
+    };
+
+    let status_text = match &s.update_check_status {
+        crate::updater::UpdateCheckStatus::Idle => "Не проверялось",
+        crate::updater::UpdateCheckStatus::Checking => "Проверяется...",
+        crate::updater::UpdateCheckStatus::UpToDate => "Все актуально",
+        crate::updater::UpdateCheckStatus::UpdateAvailable(updates) => {
+            // Safe to use len() since we're just displaying count
+            Box::leak(format!("Доступно: {}", updates.len()).into_boxed_str())
+        },
+        crate::updater::UpdateCheckStatus::Error(e) => {
+            Box::leak(format!("Ошибка: {}", e).into_boxed_str())
+        },
+    };
+
+    let updates_section = SettingsSection::new("binary-updates", "Обновления бинарников")
+        .row(
+            SettingsRow::new("update-status", "Статус")
+                .description(status_text)
+                .build(p),
+        );
+
+    col()
+        .gap(16.0)
+        .child(updates_section.build(p))
+        .child(check_updates_btn)
+        .child(updates_list)
+}
+
 /// Build the about section view
 pub fn build_about_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
     let version = env!("CARGO_PKG_VERSION");
@@ -899,6 +990,7 @@ pub fn build_about_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
         .gap(16.0)
         .child(about_section.build(p))
         .child(status_info)
+        .child(build_binary_updates_section(s, p, t))
 }
 
 /// Build the sidebar navigation view

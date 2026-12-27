@@ -5,6 +5,7 @@ use rune::TextEdit;
 use crate::zapret::{ProcessAdapter, ServiceAdapter};
 use crate::config::{UserLists, UserSettings};
 use crate::diagnostics::Diagnostics;
+use crate::updater::{BinaryUpdater, UpdateCheckStatus, BinaryUpdateInfo};
 
 /// CREATE_NO_WINDOW flag for suppressing console windows on Windows
 #[cfg(windows)]
@@ -72,6 +73,10 @@ pub struct AppState {
     pub loading_message: String,
     // Error state for user-facing errors
     pub last_error: Option<String>,
+    // Update system
+    pub binary_updater: Option<BinaryUpdater>,
+    pub update_check_status: UpdateCheckStatus,
+    pub available_updates: Vec<BinaryUpdateInfo>,
 }
 
 impl AppState {
@@ -671,6 +676,97 @@ impl AppState {
     /// Clear error
     pub fn clear_error(&mut self) {
         self.last_error = None;
+    }
+
+    /// Initialize binary updater
+    pub fn init_binary_updater(&mut self) {
+        if let Ok(exe_path) = std::env::current_exe() {
+            if let Some(parent) = exe_path.parent() {
+                let bin_path = parent.join("bin");
+                if bin_path.exists() {
+                    self.binary_updater = Some(BinaryUpdater::new(bin_path));
+                    if let Ok(binaries) = self.binary_updater.as_mut().unwrap().scan_current_binaries() {
+                        self.log(format!("Found {} binaries", binaries.len()));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Check for binary updates
+    pub fn check_binary_updates(&mut self) {
+        self.set_loading(true, "Проверка обновлений бинарников...");
+        self.clear_error();
+        
+        // Take ownership temporarily to avoid borrow issues
+        let updater = self.binary_updater.take();
+        
+        if let Some(mut updater) = updater {
+            match updater.check_for_updates() {
+                Ok(updates) => {
+                    if updates.is_empty() {
+                        self.update_check_status = UpdateCheckStatus::UpToDate;
+                        self.available_updates.clear();
+                        self.set_error("Все бинарники актуальны");
+                    } else {
+                        self.update_check_status = UpdateCheckStatus::UpdateAvailable(updates.clone());
+                        self.available_updates = updates;
+                        self.set_error(format!("Доступно обновлений: {}", self.available_updates.len()));
+                    }
+                }
+                Err(e) => {
+                    self.update_check_status = UpdateCheckStatus::Error(e.clone());
+                    self.set_error(format!("Ошибка проверки обновлений: {}", e));
+                }
+            }
+            // Put it back
+            self.binary_updater = Some(updater);
+        } else {
+            self.update_check_status = UpdateCheckStatus::Error("Binary updater не инициализирован".to_string());
+            self.set_error("Binary updater не инициализирован");
+        }
+        
+        self.set_loading(false, "");
+    }
+
+    /// Apply a binary update
+    pub fn apply_binary_update(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.available_updates.len() {
+            return Err("Invalid update index".to_string());
+        }
+        
+        let update = self.available_updates[index].clone();
+        self.set_loading(true, format!("Обновление {}...", update.name));
+        
+        // Take ownership temporarily to avoid borrow issues
+        let updater = self.binary_updater.take();
+        
+        if let Some(mut updater) = updater {
+            match updater.apply_update(&update) {
+                Ok(_) => {
+                    self.log(format!("Binary {} updated successfully", update.name));
+                    self.available_updates.remove(index);
+                    self.set_error(format!("{} обновлён успешно", update.name));
+                    
+                    // Rescan binaries after update
+                    if let Err(e) = updater.scan_current_binaries() {
+                        self.log(format!("Warning: failed to rescan binaries: {}", e));
+                    }
+                }
+                Err(e) => {
+                    self.set_error(format!("Ошибка обновления {}: {}", update.name, e));
+                    // Put it back before returning
+                    self.binary_updater = Some(updater);
+                    self.set_loading(false, "");
+                    return Err(e);
+                }
+            }
+            // Put it back
+            self.binary_updater = Some(updater);
+        }
+        
+        self.set_loading(false, "");
+        Ok(())
     }
 
     /// Check if it's time to auto-update (called periodically)
