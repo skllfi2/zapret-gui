@@ -13,13 +13,10 @@ path = "src/main.rs"
 
 [dependencies]
 # Rune UI framework (git-pinned)
-rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["uber-shaders"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = true }
 rune-headless = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["extra-widgets", "ansi-log"] }
 rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
-
-# Rune update system (for self-updates and binary updates)
-rune-update = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 
 # Anomaly UI layer (git-pinned)
 anomaly-rune-ui = { git = "https://github.com/anomalyco/anomaly-rune-ui", rev = "c173ff532bf40f114d5deabdd90ddb261b7c2934" }

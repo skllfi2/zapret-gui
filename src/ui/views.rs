@@ -10,7 +10,9 @@ use anomaly_rune_ui::{
     Paint, SettingsSection, SettingsRow, StatusPill, Tone, Toast, ConfirmButton, Callout,
     ModalPanel, ModalSheet, ModalWidth, ScrimBounds, AboutPane, UpdateStatus as AnomalyUpdateStatus,
     Channel, CommandPalette, PaletteItem, NavItem, SettingsShell, Segmented,
+    Button, ButtonTone, ButtonSize,
 };
+use rune_kit::Switch;
 use rune_theme_opencode::icons;
 
 /// Helper to create a hover color (slight white overlay for hover effect)
@@ -58,30 +60,19 @@ fn build_error_message(s: &AppState, _p: Paint, _t: rune::tok::Theme) -> El {
 
 /// Build the service section view
 pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
-    let install_btn = el()
+    let install_btn = Button::new(if s.service_installed { "Переустановить службу" } else { "Установить службу" })
+        .tone(if s.service_installed { ButtonTone::Neutral } else { ButtonTone::Primary })
+        .icon(&icons::DOWNLOAD)
         .key("install-service")
-        .size(200.0, 44.0)
-        .radius(8.0)
-        .fill(if s.service_installed { t.control_off } else { tok::accent(0, true) })
-        .hover_fill(hover_color(t.control_off))
-        .motion(motion::SNAP)
         .help("Установить службу zapret для автоматического обхода блокировок")
-        .on_press(|s: &mut AppState, tx: &mut Tx| {
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
             match s.install_service() {
                 Ok(_) => { s.toasts.push(Toast::success("Служба установлена"), tx); }
                 Err(e) => { s.toasts.push(Toast::danger("Ошибка установки").description(e), tx); }
             }
             tx.instant();
         })
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(text(if s.service_installed { "🔄" } else { "📦" }).font(type_::BODY).color(t.text))
-                .child(text(if s.service_installed { "Переустановить" } else { "Установить службу" })
-                    .font(type_::BODY)
-                    .color(t.text))
-        );
+        .build(p);
 
     // ConfirmButton: arm-then-confirm destructive action (replaces hand-rolled flow)
     let remove_btn = ConfirmButton::new(
@@ -101,53 +92,33 @@ pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El 
     })
     .build(p);
 
-    let start_service_btn = el()
+    let start_service_btn = Button::new("Запустить службу")
+        .tone(ButtonTone::Primary)
         .key("start-service")
-        .size(200.0, 44.0)
-        .radius(8.0)
-        .fill(if s.service_running { t.control_off } else { tok::accent(0, true) })
-        .motion(motion::SNAP)
+        .disabled(s.service_running || !s.service_installed)
         .help("Запустить службу zapret")
-        .on_press(|s: &mut AppState, tx: &mut Tx| {
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
             match s.start_service() {
                 Ok(_) => { s.toasts.push(Toast::success("Служба запущена"), tx); }
                 Err(e) => { s.toasts.push(Toast::danger("Ошибка запуска").description(e), tx); }
             }
             tx.instant();
         })
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(text("▶️").font(type_::BODY).color(t.text))
-                .child(text(if s.service_running { "Запущена" } else { "Запустить службу" })
-                    .font(type_::BODY)
-                    .color(t.text))
-        );
+        .build(p);
 
-    let stop_service_btn = el()
+    let stop_service_btn = Button::new("Остановить службу")
+        .tone(ButtonTone::Neutral)
         .key("stop-service")
-        .size(200.0, 44.0)
-        .radius(8.0)
-        .fill(if s.service_running { tok::accent(0, true) } else { t.control_off })
-        .motion(motion::SNAP)
+        .disabled(!s.service_running)
         .help("Остановить службу zapret")
-        .on_press(|s: &mut AppState, tx: &mut Tx| {
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
             match s.stop_service() {
                 Ok(_) => { s.toasts.push(Toast::success("Служба остановлена"), tx); }
                 Err(e) => { s.toasts.push(Toast::danger("Ошибка остановки").description(e), tx); }
             }
             tx.instant();
         })
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(text("⏸️").font(type_::BODY).color(t.text))
-                .child(text(if s.service_running { "Остановить службу" } else { "Остановлена" })
-                    .font(type_::BODY)
-                    .color(t.text))
-        );
+        .build(p);
 
     let service_section = SettingsSection::new("service", "Статус службы")
         .row(
@@ -192,124 +163,70 @@ pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El 
         )
 }
 
-/// Build the strategies section view
+/// Build the strategies section view (OpenCode Desktop style Buttons)
 pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
-    let start_general_btn = el()
+    let start_general_btn = Button::new("Запустить: general")
+        .tone(ButtonTone::Primary)
         .key("start-general")
-        .size(200.0, 44.0)
-        .radius(8.0)
-        .fill(tok::accent(0, true))
-        .motion(motion::SNAP)
         .help("Запустить стратегию general (базовая)")
-        .on_press(|s: &mut AppState, tx: &mut Tx| {
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
             match s.start_strategy("general") {
                 Ok(_) => { s.toasts.push(Toast::success("Стратегия general запущена"), tx); }
                 Err(e) => { s.toasts.push(Toast::danger("Ошибка запуска general").description(e), tx); }
             }
             tx.instant();
         })
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(text("🌐").font(type_::BODY).color(t.text))
-                .child(text("Запустить: general")
-                    .font(type_::BODY)
-                    .color(t.text))
-        );
+        .build(p);
 
-    let start_alt_btn = el()
+    let start_alt_btn = Button::new("Запустить: ALT")
+        .tone(ButtonTone::Neutral)
         .key("start-alt")
-        .size(200.0, 44.0)
-        .radius(8.0)
-        .fill(tok::accent(0, true))
-        .motion(motion::SNAP)
         .help("Запустить альтернативную стратегию ALT")
-        .on_press(|s: &mut AppState, tx: &mut Tx| {
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
             match s.start_strategy("ALT") {
                 Ok(_) => { s.toasts.push(Toast::success("Стратегия ALT запущена"), tx); }
                 Err(e) => { s.toasts.push(Toast::danger("Ошибка запуска ALT").description(e), tx); }
             }
             tx.instant();
         })
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(text("🔀").font(type_::BODY).color(t.text))
-                .child(text("Запустить: ALT")
-                    .font(type_::BODY)
-                    .color(t.text))
-        );
+        .build(p);
 
-    let start_fake_btn = el()
+    let start_fake_btn = Button::new("Запустить: FAKE")
+        .tone(ButtonTone::Neutral)
         .key("start-fake")
-        .size(200.0, 44.0)
-        .radius(8.0)
-        .fill(tok::accent(0, true))
-        .motion(motion::SNAP)
         .help("Запустить стратегию FAKE (обход DPI)")
-        .on_press(|s: &mut AppState, tx: &mut Tx| {
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
             match s.start_strategy("FAKE") {
                 Ok(_) => { s.toasts.push(Toast::success("Стратегия FAKE запущена"), tx); }
                 Err(e) => { s.toasts.push(Toast::danger("Ошибка запуска FAKE").description(e), tx); }
             }
             tx.instant();
         })
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(text("🎭").font(type_::BODY).color(t.text))
-                .child(text("Запустить: FAKE")
-                    .font(type_::BODY)
-                    .color(t.text))
-        );
+        .build(p);
 
-    let stop_strategy_btn = el()
+    let stop_strategy_btn = Button::new("Остановить стратегию")
+        .tone(ButtonTone::Danger)
         .key("stop-strategy")
-        .size(200.0, 44.0)
-        .radius(8.0)
-        .fill(t.control_off)
-        .motion(motion::SNAP)
-        .on_press(|s: &mut AppState, tx: &mut Tx| {
+        .disabled(s.active_strategy.is_none())
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
             match s.stop_strategy() {
                 Ok(_) => { s.toasts.push(Toast::success("Стратегия остановлена"), tx); }
                 Err(e) => { s.toasts.push(Toast::danger("Ошибка остановки стратегии").description(e), tx); }
             }
             tx.instant();
         })
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(text("⏹️").font(type_::BODY).color(t.text))
-                .child(text("Остановить стратегию")
-                    .font(type_::BODY)
-                    .color(t.text))
-        );
+        .build(p);
 
-    let read_registry_btn = el()
+    let read_registry_btn = Button::new("Прочитать из реестра")
+        .tone(ButtonTone::Ghost)
         .key("read-registry")
-        .size(200.0, 44.0)
-        .radius(8.0)
-        .fill(t.control_off)
-        .motion(motion::SNAP)
-        .on_press(|s: &mut AppState, tx: &mut Tx| {
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
             s.read_current_strategy();
             let msg = s.active_strategy.clone().unwrap_or_else(|| "не выбрана".to_string());
             s.toasts.push(Toast::new(format!("Стратегия из реестра: {}", msg)).tone(Tone::Accent), tx);
             tx.instant();
         })
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(text("📖").font(type_::BODY).color(t.text))
-                .child(text("Прочитать из реестра")
-                    .font(type_::BODY)
-                    .color(t.text))
-        );
+        .build(p);
 
     let strategy_section = SettingsSection::new("strategies", "Стратегии обхода")
         .row(
@@ -342,131 +259,67 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
                 .child(read_registry_btn)
         )
 }
-
-/// Build the settings section view
+/// Build the settings section view (OpenCode Desktop style: Switch toggles + Button actions)
 pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
-    // Helper to create a button with icon and label
-    let make_btn = |key: &str, icon: &str, label: &str, accent: bool, on_press: fn(&mut AppState)| -> El {
-        el()
+    // Helper for action buttons with tone
+    let action_btn = |key: &str, label: &str, tone: ButtonTone, on_press: fn(&mut AppState)| -> El {
+        Button::new(label)
+            .tone(tone)
             .key(key)
-            .size(200.0, 44.0)
-            .radius(8.0)
-            .fill(if accent { tok::accent(0, true) } else { t.control_off })
-            .motion(motion::SNAP)
-            .on_press(move |s: &mut AppState| on_press(s))
-            .child(
-                row()
-                    .gap(8.0)
-                    .center_y()
-                    .child(text(icon).font(type_::BODY).color(t.text))
-                    .child(text(label).font(type_::BODY).color(t.text))
-            )
+            .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+                on_press(s);
+                tx.instant();
+            })
+            .build(p)
     };
 
-    // P0: Filter toggles (with auto-restart if service is running)
-    let game_filter_btn = el()
+    // Filters as Switch toggles (auto-restart service on change)
+    let game_filter_switch = Switch::new(s.game_filter_enabled)
         .key("toggle-game-filter")
-        .size(200.0, 44.0)
-        .radius(8.0)
-        .fill(if s.game_filter_enabled { tok::accent(0, true) } else { t.control_off })
-        .motion(motion::SNAP)
-        .help("Фильтр игрового трафика (UDP/TCP порты > 1023). Перезапустит службу при изменении.")
-        .on_press(|s: &mut AppState| s.toggle_game_filter_with_restart())
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(text("🎮").font(type_::BODY).color(t.text))
-                .child(text(if s.game_filter_enabled { "Game Filter: ВКЛ" } else { "Game Filter: ВЫКЛ" })
-                    .font(type_::BODY)
-                    .color(t.text))
-        );
+        .label("Game Filter")
+        .description("Фильтр игрового трафика (UDP/TCP порты > 1023)")
+        .on_toggle_tx(|s: &mut AppState, tx: &mut Tx| {
+            s.toggle_game_filter_with_restart();
+            tx.instant();
+        })
+        .build(p.k);
 
-    let ipset_filter_btn = el()
+    let ipset_filter_switch = Switch::new(s.ipset_filter_enabled)
         .key("toggle-ipset-filter")
-        .size(200.0, 44.0)
-        .radius(8.0)
-        .fill(if s.ipset_filter_enabled { tok::accent(0, true) } else { t.control_off })
-        .motion(motion::SNAP)
-        .help("Фильтр по IP наборам из ipset-all.txt. Перезапустит службу при изменении.")
-        .on_press(|s: &mut AppState| s.toggle_ipset_filter_with_restart())
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(text("📡").font(type_::BODY).color(t.text))
-                .child(text(if s.ipset_filter_enabled { "IPSet Filter: ВКЛ" } else { "IPSet Filter: ВЫКЛ" })
-                    .font(type_::BODY)
-                    .color(t.text))
-        );
+        .label("IPSet Filter")
+        .description("Фильтр по IP наборам из ipset-all.txt")
+        .on_toggle_tx(|s: &mut AppState, tx: &mut Tx| {
+            s.toggle_ipset_filter_with_restart();
+            tx.instant();
+        })
+        .build(p.k);
 
-    // P0: List editing
-    let edit_general_btn = make_btn(
-        "edit-general", "✏️", "Редактировать general", false,
-        |s: &mut AppState| s.begin_edit(EditingList::General),
-    );
-    let edit_exclude_btn = make_btn(
-        "edit-exclude", "✏️", "Редактировать exclude", false,
-        |s: &mut AppState| s.begin_edit(EditingList::Exclude),
-    );
-    let edit_ipset_btn = make_btn(
-        "edit-ipset", "✏️", "Редактировать ipset", false,
-        |s: &mut AppState| s.begin_edit(EditingList::Ipset),
-    );
+    let auto_update_switch = Switch::new(s.auto_update_enabled)
+        .key("toggle-auto-update")
+        .label("Автообновление")
+        .description("Автоматически проверять обновления при запуске")
+        .on_toggle_tx(|s: &mut AppState, tx: &mut Tx| {
+            s.toggle_auto_update();
+            tx.instant();
+        })
+        .build(p.k);
 
-    let reload_lists_btn = make_btn(
-        "reload-lists", "🔄", "Перечитать списки", true,
-        |s: &mut AppState| s.reload_lists(),
-    );
+    // List editing actions
+    let edit_general_btn = action_btn("edit-general", "Редактировать general", ButtonTone::Neutral, |s: &mut AppState| s.begin_edit(EditingList::General));
+    let edit_exclude_btn = action_btn("edit-exclude", "Редактировать exclude", ButtonTone::Neutral, |s: &mut AppState| s.begin_edit(EditingList::Exclude));
+    let edit_ipset_btn = action_btn("edit-ipset", "Редактировать ipset", ButtonTone::Neutral, |s: &mut AppState| s.begin_edit(EditingList::Ipset));
+    let reload_lists_btn = action_btn("reload-lists", "Перечитать списки", ButtonTone::Primary, |s: &mut AppState| s.reload_lists());
 
-    // P1: Update buttons
-    let update_ipset_btn = make_btn(
-        "update-ipset", "⬇️", "Обновить IPSet", false,
-        |s: &mut AppState| s.update_ipset_list(),
-    );
-    let update_hosts_btn = make_btn(
-        "update-hosts", "📝", "Обновить hosts", false,
-        |s: &mut AppState| s.update_hosts_file(),
-    );
-    let check_updates_btn = make_btn(
-        "check-updates", "🔎", "Проверить обновления", false,
-        |s: &mut AppState| s.check_updates(),
-    );
-    let auto_update_btn = make_btn(
-        "toggle-auto-update", "⚙️",
-        if s.auto_update_enabled { "Автообновление: ВКЛ" } else { "Автообновление: ВЫКЛ" },
-        s.auto_update_enabled,
-        |s: &mut AppState| s.toggle_auto_update(),
-    );
+    // Update actions
+    let update_ipset_btn = action_btn("update-ipset", "Обновить IPSet", ButtonTone::Neutral, |s: &mut AppState| s.update_ipset_list());
+    let update_hosts_btn = action_btn("update-hosts", "Обновить hosts", ButtonTone::Neutral, |s: &mut AppState| s.update_hosts_file());
+    let check_updates_btn = action_btn("check-updates", "Проверить обновления", ButtonTone::Primary, |s: &mut AppState| s.check_updates());
 
-    // P2: YouTube WS, Replace Fakes, Run Tests
-    let youtube_ws_btn = make_btn(
-        "youtube-ws", "📺",
-        format!("YouTube WS: {}", if s.youtube_ws_mode.is_empty() { "выкл" } else { &s.youtube_ws_mode }).as_str(),
-        !s.youtube_ws_mode.is_empty() && s.youtube_ws_mode != "off",
-        |s: &mut AppState| s.cycle_youtube_ws(),
-    );
-    let replace_fakes_btn = make_btn(
-        "replace-fakes", "🎭", "Заменить фейки", false,
-        |s: &mut AppState| s.replace_active_fakes(),
-    );
-    let run_tests_btn = make_btn(
-        "run-tests", "🧪", "Запустить тесты", false,
-        |s: &mut AppState| s.run_tests(),
-    );
-
-    // Filters section
-    let filters_section = SettingsSection::new("filters", "Фильтры")
-        .row(
-            SettingsRow::new("game-filter-info", "Game Filter")
-                .description("Фильтр игрового трафика (UDP/TCP порты > 1023)")
-                .build(p),
-        )
-        .row(
-            SettingsRow::new("ipset-filter-info", "IPSet Filter")
-                .description("Фильтр по IP наборам из ipset-all.txt")
-                .build(p),
-        );
+    // P2 actions
+    let youtube_ws_label = if s.youtube_ws_mode.is_empty() || s.youtube_ws_mode == "off" { "YouTube WS: выкл" } else { "YouTube WS: вкл" };
+    let youtube_ws_btn = action_btn("youtube-ws", youtube_ws_label, ButtonTone::Neutral, |s: &mut AppState| s.cycle_youtube_ws());
+    let replace_fakes_btn = action_btn("replace-fakes", "Заменить фейки", ButtonTone::Neutral, |s: &mut AppState| s.replace_active_fakes());
+    let run_tests_btn = action_btn("run-tests", "Запустить тесты", ButtonTone::Neutral, |s: &mut AppState| s.run_tests());
 
     // Update status display
     let update_status_display = if s.update_status.is_empty() {
@@ -491,29 +344,26 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
             EditingList::None => "",
         };
 
-        let save_btn = el()
+        let save_btn = Button::new("Сохранить")
+            .tone(ButtonTone::Primary)
             .key("save-editing")
-            .size(120.0, 40.0)
-            .radius(8.0)
-            .fill(tok::accent(0, true))
-            .motion(motion::SNAP)
-            .on_press(|s: &mut AppState| {
-                if let Err(e) = s.save_editing() {
-                    eprintln!("Error saving: {}", e);
+            .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+                match s.save_editing() {
+                    Ok(_) => { s.toasts.push(Toast::success("Список сохранён"), tx); }
+                    Err(e) => { s.toasts.push(Toast::danger("Ошибка сохранения").description(e), tx); }
                 }
+                tx.instant();
             })
-            .child(text("💾 Сохранить").font(type_::BODY).color(t.text));
+            .build(p);
 
-        let cancel_btn = el()
+        let cancel_btn = Button::new("Отмена")
+            .tone(ButtonTone::Ghost)
             .key("cancel-editing")
-            .size(120.0, 40.0)
-            .radius(8.0)
-            .fill(t.control_off)
-            .motion(motion::SNAP)
-            .on_press(|s: &mut AppState| {
+            .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
                 s.cancel_edit();
+                tx.instant();
             })
-            .child(text("✕ Отмена").font(type_::BODY).color(t.text));
+            .build(p);
 
         col()
             .key("editing-area")
@@ -592,12 +442,11 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
 
     col()
         .gap(16.0)
-        .child(filters_section.build(p))
         .child(
             row()
-                .gap(12.0)
-                .child(game_filter_btn)
-                .child(ipset_filter_btn)
+                .gap(24.0)
+                .child(game_filter_switch)
+                .child(ipset_filter_switch)
         )
         .child(
             row()
@@ -615,12 +464,8 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
                 .child(update_ipset_btn)
                 .child(update_hosts_btn)
         )
-        .child(
-            row()
-                .gap(12.0)
-                .child(check_updates_btn)
-                .child(auto_update_btn)
-        )
+        .child(check_updates_btn)
+        .child(auto_update_switch)
         .child(update_status_display)
         .child(
             row()
@@ -630,29 +475,17 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
                 .child(run_tests_btn)
         )
 }
-
 /// Build the diagnostics section view
 pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
-    let run_diagnostics_btn = el()
+    let run_diagnostics_btn = Button::new("Запустить диагностику")
+        .tone(ButtonTone::Primary)
         .key("run-diagnostics")
-        .size(220.0, 44.0)
-        .radius(8.0)
-        .fill(tok::accent(0, true))
-        .motion(motion::SNAP)
-        .on_press(|s: &mut AppState, tx: &mut Tx| {
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
             s.run_diagnostics();
             s.toasts.push(Toast::new("Диагностика завершена").tone(Tone::Accent), tx);
             tx.instant();
         })
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(text("🔍").font(type_::BODY).color(t.text))
-                .child(text("Запустить диагностику")
-                    .font(type_::BODY)
-                    .color(t.text))
-        );
+        .build(p);
 
     let diagnostics_display = col()
         .key("diagnostics-display")
@@ -686,45 +519,26 @@ pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme) ->
 
 /// Build the logs section view
 pub fn build_logs_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
-    let clear_logs_btn = el()
+    let clear_logs_btn = Button::new("Очистить логи")
+        .tone(ButtonTone::Danger)
         .key("clear-logs")
-        .size(200.0, 44.0)
-        .radius(8.0)
-        .fill(t.control_off)
-        .motion(motion::SNAP)
-        .on_press(|s: &mut AppState| {
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
             s.clear_logs();
+            tx.instant();
         })
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(text("🗑️").font(type_::BODY).color(t.text))
-                .child(text("Очистить логи")
-                    .font(type_::BODY)
-                    .color(t.text))
-        );
+        .build(p);
 
-    let copy_logs_btn = el()
+    let copy_logs_btn = Button::new("Копировать логи")
+        .tone(ButtonTone::Neutral)
         .key("copy-logs")
-        .size(200.0, 44.0)
-        .radius(8.0)
-        .fill(tok::accent(0, true))
-        .motion(motion::SNAP)
-        .on_press(|s: &mut AppState| {
-            if let Err(e) = s.copy_logs_to_clipboard() {
-                eprintln!("Error copying logs: {}", e);
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+            match s.copy_logs_to_clipboard() {
+                Ok(_) => { s.toasts.push(Toast::success("Логи скопированы"), tx); }
+                Err(e) => { s.toasts.push(Toast::danger("Ошибка копирования").description(e), tx); }
             }
+            tx.instant();
         })
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(text("📋").font(type_::BODY).color(t.text))
-                .child(text("Копировать логи")
-                    .font(type_::BODY)
-                    .color(t.text))
-        );
+        .build(p);
 
     let logs_text = if s.logs.is_empty() {
         "Логи пусты".to_string()
@@ -859,25 +673,15 @@ pub fn build_titlebar(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
 
 /// Build binary updates section
 fn build_binary_updates_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
-    let check_updates_btn = el()
+    let check_updates_btn = Button::new("Проверить обновления")
+        .tone(ButtonTone::Primary)
         .key("check-binary-updates")
-        .size(200.0, 44.0)
-        .radius(8.0)
-        .fill(tok::accent(0, true))
-        .motion(motion::SNAP)
         .help("Проверить наличие обновлений для бинарников zapret")
-        .on_press(|s: &mut AppState| {
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
             s.check_binary_updates();
+            tx.instant();
         })
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(text("🔄").font(type_::BODY).color(t.text))
-                .child(text("Проверить обновления")
-                    .font(type_::BODY)
-                    .color(t.text))
-        );
+        .build(p);
 
     let updates_list = if s.available_updates.is_empty() {
         el().key("no-updates")
@@ -887,23 +691,16 @@ fn build_binary_updates_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
             .w_full()
             .gap(8.0)
             .children(s.available_updates.iter().enumerate().map(|(idx, update)| {
-                let update_btn = el()
+                let update_btn = Button::new("Обновить")
+                    .tone(ButtonTone::Primary)
+                    .size(ButtonSize::Small)
                     .key(format!("apply-update-{}", idx))
-                    .size(150.0, 36.0)
-                    .radius(6.0)
-                    .fill(tok::accent(0, true))
-                    .motion(motion::SNAP)
-                    .help(format!("Обновить {} до версии {}", update.name, update.available_version))
-                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                    .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
                         // Open confirmation modal instead of applying directly
                         s.pending_update = Some(idx);
                         tx.instant();
                     })
-                    .child(
-                        text("Обновить")
-                            .font(type_::BODY)
-                            .color(t.text)
-                    );
+                    .build(p);
 
                 col()
                     .key(format!("update-item-{}", idx))
@@ -963,23 +760,19 @@ pub fn mount_update_modal(s: &AppState, p: Paint, layer: &mut Vec<El>) {
     );
     let title = format!("Обновление {}", name);
 
-    let cancel_btn = el()
+    let cancel_btn = Button::new("Отмена")
+        .tone(ButtonTone::Ghost)
         .key("modal-cancel")
-        .size(120.0, 38.0)
-        .radius(8.0)
-        .fill(p.k.c.pressed)
-        .on_press(|s: &mut AppState, tx: &mut Tx| {
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
             s.pending_update = None;
             tx.instant();
         })
-        .child(text("Отмена").font(type_::BODY).color(p.text()));
+        .build(p);
 
-    let confirm_btn = el()
+    let confirm_btn = Button::new("Обновить")
+        .tone(ButtonTone::Primary)
         .key("modal-confirm")
-        .size(140.0, 38.0)
-        .radius(8.0)
-        .fill(tok::accent(0, p.dark()))
-        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+        .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
             s.pending_update = None;
             if let Err(e) = s.apply_binary_update(idx) {
                 s.toasts.push(Toast::danger("Ошибка обновления").description(e), tx);
@@ -988,7 +781,7 @@ pub fn mount_update_modal(s: &AppState, p: Paint, layer: &mut Vec<El>) {
             }
             tx.instant();
         })
-        .child(text("Обновить").font(type_::BODY).color(p.text()));
+        .build(p);
 
     let panel = ModalPanel::alert("update-confirm", title, ModalWidth::Narrow)
         .description(description)
