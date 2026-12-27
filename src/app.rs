@@ -1,8 +1,8 @@
 use std::process::Child;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 use rune::TextEdit;
-use anomaly_rune_ui::{ToastHost, ConfirmState, PaletteState};
+use anomaly_rune_ui::{ToastHost, ConfirmState, PaletteState, SidebarState, ShellStyle};
 use crate::zapret::{ProcessAdapter, ServiceAdapter};
 use crate::config::{UserLists, UserSettings};
 use crate::diagnostics::Diagnostics;
@@ -86,6 +86,9 @@ pub struct AppState {
     pub pending_update: Option<usize>,
     // UI: command palette (Ctrl+K quick jump)
     pub palette: PaletteState,
+    // UI: settings shell (resizable/collapsible sidebar)
+    pub sidebar: SidebarState,
+    pub shell_style: ShellStyle,
 }
 
 impl AppState {

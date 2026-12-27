@@ -1,7 +1,7 @@
 use zapret_gui::app::{AppState, Section};
-use rune::{AppSpec, App, Cx, El, col, row, text, WindowOptions, ColorScheme, Tx};
-use rune::tok::{self, type_};
-use anomaly_rune_ui::{Paint, DensityProfile, ToastOverlay, Segmented};
+use rune::{AppSpec, App, Cx, El, WindowOptions, ColorScheme, Tx};
+use rune::tok;
+use anomaly_rune_ui::{Paint, DensityProfile, ToastOverlay};
 use zapret_gui::ui::views;
 use zapret_gui::tray::TrayIcon;
 
@@ -107,75 +107,9 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let dark = s.dark.unwrap_or(cx.system_dark());
     let t = tok::theme(dark);
 
-    // Build titlebar
-    let titlebar = views::build_titlebar(s, p, t);
-
-    // Appearance control (Light/Dark segmented) in titlebar area
-    let appearance = Segmented::new("appearance", &["Light", "Dark"], s.dark.map(usize::from))
-        .on_pick(|s: &mut AppState, index, tx: &mut Tx| {
-            s.dark = Some(index == 1);
-            tx.set_color_scheme(if index == 1 { ColorScheme::Dark } else { ColorScheme::Light });
-            tx.instant();
-        })
-        .build(p);
-
-    // Build sidebar
-    let sidebar = views::build_sidebar(s, t, dark);
-
-    // Build content area based on active section
-    let content = match s.active_section {
-        Section::Service => views::build_service_section(s, p, t),
-        Section::Strategies => views::build_strategies_section(s, p, t),
-        Section::Settings => views::build_settings_section(s, p, t),
-        Section::Diagnostics => views::build_diagnostics_section(s, p, t),
-        Section::Logs => views::build_logs_section(s, p, t),
-        Section::About => views::build_about_section(s, p, t),
-    };
-
-    // Status bar at the bottom
-    let status_bar = row()
-        .key("status-bar")
-        .w_full()
-        .h(24.0)
-        .fill(t.card)
-        .px(16.0)
-        .center_y()
-        .gap(16.0)
-        .child(
-            text(s.status_summary())
-                .font(type_::BODY)
-                .color(t.text_secondary)
-        )
-        .child(
-            col().grow(1.0)
-        )
-        .child(
-            text(format!("Записей в логах: {}", s.logs.len()))
-                .font(type_::BODY)
-                .color(t.text_secondary)
-        );
-
-    // Main window layout: titlebar + appearance + (sidebar + content) + status bar
-    let window = col()
-        .w_full()
-        .h_full()
-        .fill(t.bg)
-        .child(titlebar)
-        .child(appearance)
-        .child(
-            row()
-                .grow(1.0)
-                .child(sidebar)
-                .child(
-                    col()
-                        .grow(1.0)
-                        .px(20.0)
-                        .py(20.0)
-                        .gap(16.0)
-                        .child(content)
-                )
-        )
-        .child(status_bar);
+    // Settings shell: resizable/collapsible sidebar (nav + status + appearance)
+    // + pane header (title) + body (active section content)
+    let window = views::build_settings_shell(s, p, t);
 
     // Mount overlay layer (modal + palette + toasts) above the window
     let mut layer: Vec<El> = Vec::new();

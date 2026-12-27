@@ -9,12 +9,13 @@ use rune::tok::{self, type_, motion};
 use anomaly_rune_ui::{
     Paint, SettingsSection, SettingsRow, StatusPill, Tone, Toast, ConfirmButton, Callout,
     ModalPanel, ModalSheet, ModalWidth, ScrimBounds, AboutPane, UpdateStatus as AnomalyUpdateStatus,
-    Channel, CommandPalette, PaletteItem,
+    Channel, CommandPalette, PaletteItem, NavItem, SettingsShell, Segmented,
 };
+use rune_theme_opencode::icons;
 
-/// Helper to create a hover color (slightly lighter than base)
-fn hover_color(base: Color) -> Color {
-    // Add a slight white overlay for hover effect
+/// Helper to create a hover color (slight white overlay for hover effect)
+#[allow(dead_code)]
+fn hover_color(_base: Color) -> Color {
     Color::WHITE.alpha(0.08)
 }
 
@@ -1130,7 +1131,98 @@ pub fn build_about_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
         .child(build_binary_updates_section(s, p, t))
 }
 
-/// Build the sidebar navigation view
+/// Build one sidebar navigation item (polished Anomaly NavItem with icon).
+fn nav_item(
+    s: &AppState,
+    p: Paint,
+    section: Section,
+    key: &str,
+    icon: &'static rune::Icon,
+    title: &str,
+) -> El {
+    let is_active = s.active_section == section;
+    NavItem::new(key, icon, title)
+        .selected(is_active)
+        .shell(s.shell_style)
+        .on_press(move |s: &mut AppState| {
+            s.active_section = section;
+            s.save_settings();
+        })
+        .build(p)
+}
+
+/// Build the full settings shell (sidebar + pane header + body) replacing the
+/// hand-rolled titlebar/sidebar/content layout. Uses anomaly-rune-ui SettingsShell
+/// with a resizable/collapsible sidebar and proper nav icons.
+pub fn build_settings_shell(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
+    // Body = active section content
+    let body = match s.active_section {
+        Section::Service => build_service_section(s, p, t),
+        Section::Strategies => build_strategies_section(s, p, t),
+        Section::Settings => build_settings_section(s, p, t),
+        Section::Diagnostics => build_diagnostics_section(s, p, t),
+        Section::Logs => build_logs_section(s, p, t),
+        Section::About => build_about_section(s, p, t),
+    };
+
+    // Navigation items with proper icons
+    let nav = vec![
+        nav_item(s, p, Section::Service, "nav-service", &icons::SERVER, "Служба"),
+        nav_item(s, p, Section::Strategies, "nav-strategies", &icons::GLOBE, "Стратегии"),
+        nav_item(s, p, Section::Settings, "nav-settings", &icons::SLIDERS, "Настройки"),
+        nav_item(s, p, Section::Diagnostics, "nav-diagnostics", &icons::MAGNIFYING_GLASS, "Диагностика"),
+        nav_item(s, p, Section::Logs, "nav-logs", &icons::CONSOLE, "Логи"),
+        nav_item(s, p, Section::About, "nav-about", &icons::INFO, "О программе"),
+    ];
+
+    // Sidebar head: live service status (draggable region for borderless window)
+    let head = row()
+        .window_drag()
+        .gap(6.0)
+        .center_y()
+        .child(
+            if s.service_running { p.pulsing_dot(Tone::Success) } else { p.pulsing_dot(Tone::Muted) }
+        )
+        .child(
+            StatusPill::new(
+                if s.service_running { "Запущен" } else { "Остановлен" }
+            ).build(p)
+        );
+
+    // Sidebar foot: appearance (Light/Dark) control
+    let foot = Segmented::new("appearance", &["Light", "Dark"], s.dark.map(usize::from))
+        .on_pick(|s: &mut AppState, index, tx: &mut Tx| {
+            s.dark = Some(index == 1);
+            tx.set_color_scheme(if index == 1 {
+                rune::ColorScheme::Dark
+            } else {
+                rune::ColorScheme::Light
+            });
+            tx.instant();
+        })
+        .build(p);
+
+    let title = match s.active_section {
+        Section::Service => "Служба",
+        Section::Strategies => "Стратегии обхода",
+        Section::Settings => "Настройки",
+        Section::Diagnostics => "Диагностика",
+        Section::Logs => "Журнал событий",
+        Section::About => "О программе",
+    };
+
+    let mut shell = SettingsShell::new(title, body);
+    shell = shell
+        .style(s.shell_style)
+        .head(head)
+        .nav(nav)
+        .foot(foot)
+        .sidebar(&s.sidebar, |s: &mut AppState| &mut s.sidebar);
+
+    shell.build(p)
+}
+
+/// Build the sidebar navigation view (legacy hand-rolled sidebar, kept as fallback)
 pub fn build_sidebar(s: &AppState, t: rune::tok::Theme, dark: bool) -> El {
     let nav_item = |section: Section, label: &str, icon: &str| -> El {
         let is_active = s.active_section == section;
