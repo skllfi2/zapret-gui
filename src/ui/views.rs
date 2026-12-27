@@ -4,9 +4,11 @@
 //! for better testability and maintainability.
 
 use crate::app::{AppState, Section, EditingList};
-use rune::{Color, El, col, el, row, text, text_input, TextStyle};
+use rune::{Color, El, Tx, col, el, row, text, text_input, TextStyle};
 use rune::tok::{self, type_, motion};
-use anomaly_rune_ui::{Paint, SettingsSection, SettingsRow, StatusPill};
+use anomaly_rune_ui::{
+    Paint, SettingsSection, SettingsRow, StatusPill, Tone, Toast, ConfirmButton, Callout,
+};
 
 /// Helper to create a hover color (slightly lighter than base)
 fn hover_color(base: Color) -> Color {
@@ -41,29 +43,13 @@ fn build_loading_indicator(s: &AppState, t: rune::tok::Theme) -> El {
         )
 }
 
-/// Build error message if error is present
-fn build_error_message(s: &AppState, t: rune::tok::Theme) -> El {
+/// Build error message if error is present (using Callout for polished styling)
+fn build_error_message(s: &AppState, _p: Paint, _t: rune::tok::Theme) -> El {
     match &s.last_error {
         None => el().key("no-error"),
-        Some(err) => row()
-            .key("error-message")
-            .w_full()
-            .h(40.0)
-            .fill(t.control_off)
-            .radius(8.0)
-            .px(16.0)
-            .center_y()
-            .gap(12.0)
-            .child(
-                text("❌")
-                    .font(type_::BODY)
-                    .color(t.text)
-            )
-            .child(
-                text(err)
-                    .font(type_::BODY)
-                    .color(t.text)
-            ),
+        Some(err) => Callout::danger("error-callout", "Ошибка")
+            .description(err.as_str())
+            .build(_p),
     }
 }
 
@@ -77,10 +63,12 @@ pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El 
         .hover_fill(hover_color(t.control_off))
         .motion(motion::SNAP)
         .help("Установить службу zapret для автоматического обхода блокировок")
-        .on_press(|s: &mut AppState| {
-            if let Err(e) = s.install_service() {
-                eprintln!("Error installing service: {}", e);
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            match s.install_service() {
+                Ok(_) => { s.toasts.push(Toast::success("Служба установлена"), tx); }
+                Err(e) => { s.toasts.push(Toast::danger("Ошибка установки").description(e), tx); }
             }
+            tx.instant();
         })
         .child(
             row()
@@ -92,31 +80,23 @@ pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El 
                     .color(t.text))
         );
 
-    let remove_btn = el()
-        .key("remove-service")
-        .size(200.0, 44.0)
-        .radius(8.0)
-        .fill(if s.pending_remove_confirmation { tok::accent(1, true) } else { t.control_off })
-        .motion(motion::SNAP)
-        .help(if s.pending_remove_confirmation {
-            "Нажмите ещё раз для подтверждения удаления"
-        } else {
-            "Удалить службу zapret из системы"
-        })
-        .on_press(|s: &mut AppState| {
-            if let Err(e) = s.remove_service() {
-                eprintln!("Error removing service: {}", e);
-            }
-        })
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(text(if s.pending_remove_confirmation { "⚠️" } else { "🗑️" }).font(type_::BODY).color(t.text))
-                .child(text(if s.pending_remove_confirmation { "Подтвердите удаление!" } else { "Удалить службу" })
-                    .font(type_::BODY)
-                    .color(t.text))
-        );
+    // ConfirmButton: arm-then-confirm destructive action (replaces hand-rolled flow)
+    let remove_btn = ConfirmButton::new(
+        "remove-service",
+        "Удалить службу",
+        s.remove_state,
+        |s: &mut AppState| &mut s.remove_state,
+    )
+    .confirm_label("Подтвердите удаление?")
+    .disabled(!s.service_installed)
+    .on_confirm(|s: &mut AppState, tx: &mut Tx| {
+        match s.remove_service() {
+            Ok(_) => { s.toasts.push(Toast::success("Служба удалена"), tx); }
+            Err(e) => { s.toasts.push(Toast::danger("Ошибка удаления").description(e), tx); }
+        }
+        tx.instant();
+    })
+    .build(p);
 
     let start_service_btn = el()
         .key("start-service")
@@ -125,10 +105,12 @@ pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El 
         .fill(if s.service_running { t.control_off } else { tok::accent(0, true) })
         .motion(motion::SNAP)
         .help("Запустить службу zapret")
-        .on_press(|s: &mut AppState| {
-            if let Err(e) = s.start_service() {
-                eprintln!("Error starting service: {}", e);
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            match s.start_service() {
+                Ok(_) => { s.toasts.push(Toast::success("Служба запущена"), tx); }
+                Err(e) => { s.toasts.push(Toast::danger("Ошибка запуска").description(e), tx); }
             }
+            tx.instant();
         })
         .child(
             row()
@@ -147,10 +129,12 @@ pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El 
         .fill(if s.service_running { tok::accent(0, true) } else { t.control_off })
         .motion(motion::SNAP)
         .help("Остановить службу zapret")
-        .on_press(|s: &mut AppState| {
-            if let Err(e) = s.stop_service() {
-                eprintln!("Error stopping service: {}", e);
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            match s.stop_service() {
+                Ok(_) => { s.toasts.push(Toast::success("Служба остановлена"), tx); }
+                Err(e) => { s.toasts.push(Toast::danger("Ошибка остановки").description(e), tx); }
             }
+            tx.instant();
         })
         .child(
             row()
@@ -189,7 +173,7 @@ pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El 
     col()
         .gap(16.0)
         .child(build_loading_indicator(s, t))
-        .child(build_error_message(s, t))
+        .child(build_error_message(s, p, t))
         .child(service_section.build(p))
         .child(
             row()
@@ -328,7 +312,7 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
     col()
         .gap(16.0)
         .child(build_loading_indicator(s, t))
-        .child(build_error_message(s, t))
+        .child(build_error_message(s, p, t))
         .child(strategy_section.build(p))
         .child(
             row()
@@ -678,7 +662,7 @@ pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme) ->
     col()
         .gap(16.0)
         .child(build_loading_indicator(s, t))
-        .child(build_error_message(s, t))
+        .child(build_error_message(s, p, t))
         .child(diagnostics_section.build(p))
         .child(run_diagnostics_btn)
         .child(diagnostics_display)

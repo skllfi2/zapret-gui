@@ -444,18 +444,8 @@ impl AppState {
         }
     }
 
-    /// Remove zapret service (requires confirmation)
+    /// Remove zapret service (confirmation handled by ConfirmButton in UI)
     pub fn remove_service(&mut self) -> Result<(), String> {
-        // Require confirmation
-        if !self.pending_remove_confirmation {
-            self.pending_remove_confirmation = true;
-            self.log("WARNING: Click 'Remove Service' again to confirm deletion");
-            return Ok(());
-        }
-        
-        // Reset confirmation flag
-        self.pending_remove_confirmation = false;
-        
         match ServiceAdapter::remove_service("zapret") {
             Ok(output) => {
                 self.log("Removing service 'zapret'...");
