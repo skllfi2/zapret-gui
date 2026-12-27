@@ -5,13 +5,16 @@ pub struct ServiceAdapter;
 
 impl ServiceAdapter {
     /// Install zapret as a Windows service
-    pub fn install_service(service_name: &str, bin_path: &str) -> Result<(), ServiceError> {
+    pub fn install_service(service_name: &str, bin_path: &str, args: &str) -> Result<(), ServiceError> {
+        // Build binPath with arguments: "path\to\winws2.exe" args
+        let bin_path_with_args = format!("\"{}\" {}", bin_path, args);
+        
         let output = Command::new("sc.exe")
             .args(&[
                 "create",
                 service_name,
                 "binPath=",
-                bin_path,
+                &bin_path_with_args,
                 "start=",
                 "auto",
             ])

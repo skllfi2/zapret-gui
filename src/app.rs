@@ -1,5 +1,5 @@
 use std::process::Child;
-use crate::zapret::ProcessAdapter;
+use crate::zapret::{ProcessAdapter, ServiceAdapter};
 
 /// Main application state
 #[derive(Debug, Default)]
@@ -25,9 +25,109 @@ impl AppState {
 
     /// Check if service is installed and running
     pub fn check_service_status(&mut self) {
-        // TODO: Use sc query to check service status
-        self.service_installed = false;
-        self.service_running = false;
+        match ServiceAdapter::query_service("zapret") {
+            Ok(status) => {
+                use crate::zapret::service::ServiceStatus;
+                match status {
+                    ServiceStatus::Running => {
+                        self.service_installed = true;
+                        self.service_running = true;
+                    }
+                    ServiceStatus::Stopped => {
+                        self.service_installed = true;
+                        self.service_running = false;
+                    }
+                    ServiceStatus::NotFound => {
+                        self.service_installed = false;
+                        self.service_running = false;
+                    }
+                    _ => {
+                        self.service_installed = true;
+                        self.service_running = false;
+                    }
+                }
+            }
+            Err(_) => {
+                self.service_installed = false;
+                self.service_running = false;
+            }
+        }
+    }
+
+    /// Install zapret as a Windows service
+    pub fn install_service(&mut self) -> Result<(), String> {
+        let bin_path = std::env::current_exe()
+            .map_err(|e| format!("Failed to get exe path: {}", e))?
+            .parent()
+            .map(|p| p.join("bin").join("winws2.exe"))
+            .ok_or("Failed to construct bin path")?;
+
+        if !bin_path.exists() {
+            return Err(format!("winws2.exe not found at {:?}", bin_path));
+        }
+
+        let bin_path_str = bin_path.to_string_lossy().to_string();
+        
+        // Build args string for the service (default to general strategy)
+        let args = "--strategy=general";
+        
+        match ServiceAdapter::install_service("zapret", &bin_path_str, args) {
+            Ok(_) => {
+                self.logs.push("Service 'zapret' installed successfully".to_string());
+                self.service_installed = true;
+                Ok(())
+            }
+            Err(e) => {
+                self.logs.push(format!("Failed to install service: {}", e));
+                Err(e.to_string())
+            }
+        }
+    }
+
+    /// Remove zapret service
+    pub fn remove_service(&mut self) -> Result<(), String> {
+        match ServiceAdapter::remove_service("zapret") {
+            Ok(_) => {
+                self.logs.push("Service 'zapret' removed successfully".to_string());
+                self.service_installed = false;
+                self.service_running = false;
+                Ok(())
+            }
+            Err(e) => {
+                self.logs.push(format!("Failed to remove service: {}", e));
+                Err(e.to_string())
+            }
+        }
+    }
+
+    /// Start the zapret service
+    pub fn start_service(&mut self) -> Result<(), String> {
+        match ServiceAdapter::start_service("zapret") {
+            Ok(_) => {
+                self.logs.push("Service 'zapret' started".to_string());
+                self.service_running = true;
+                Ok(())
+            }
+            Err(e) => {
+                self.logs.push(format!("Failed to start service: {}", e));
+                Err(e.to_string())
+            }
+        }
+    }
+
+    /// Stop the zapret service
+    pub fn stop_service(&mut self) -> Result<(), String> {
+        match ServiceAdapter::stop_service("zapret") {
+            Ok(_) => {
+                self.logs.push("Service 'zapret' stopped".to_string());
+                self.service_running = false;
+                Ok(())
+            }
+            Err(e) => {
+                self.logs.push(format!("Failed to stop service: {}", e));
+                Err(e.to_string())
+            }
+        }
     }
 
     /// Start a strategy using winws2.exe
