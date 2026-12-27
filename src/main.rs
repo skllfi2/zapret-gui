@@ -7,7 +7,7 @@ mod zapret;
 use app::{AppState, Section};
 use rune::{AppSpec, Cx, El, col, el, row, text};
 use rune::tok::{self, type_};
-use anomaly_rune_ui::{Paint, DensityProfile, SettingsSection, SettingsRow};
+use anomaly_rune_ui::{Paint, DensityProfile, SettingsSection, SettingsRow, StatusPill};
 
 fn main() {
     env_logger::init();
@@ -23,26 +23,37 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let p = Paint::from_cx(cx, dark, DensityProfile::Utility);
     let t = tok::theme(dark.unwrap_or(false));
 
-    // Custom titlebar
+    // Custom titlebar with status indicators
     let titlebar = row()
         .window_drag()
         .key("titlebar")
         .w_full()
-        .h(40.0)
+        .h(48.0)
         .fill(t.card)
-        .px(12.0)
+        .px(16.0)
         .center_y()
+        .gap(12.0)
         .child(
-            text("Zapret GUI")
+            text("⚡ Zapret GUI")
                 .font(type_::TITLE)
                 .color(t.text)
                 .grow(1.0)
         )
         .child(
+            StatusPill::new(
+                if s.service_running { "✓ Запущен" } else { "✗ Остановлен" }
+            ).build(p)
+        )
+        .child(
+            StatusPill::new(
+                if s.is_admin { "👑 Админ" } else { "👤 Пользователь" }
+            ).build(p)
+        )
+        .child(
             el()
                 .key("close-btn")
-                .size(30.0, 30.0)
-                .radius(4.0)
+                .size(32.0, 32.0)
+                .radius(6.0)
                 .fill(t.control_off)
                 .on_press(|_: &mut AppState| {
                     eprintln!("Close button pressed");
@@ -54,15 +65,15 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 )
         );
 
-    // Sidebar navigation
-    let nav_item = |section: Section, label: &str| -> El {
+    // Sidebar navigation with icons
+    let nav_item = |section: Section, label: &str, icon: &str| -> El {
         let is_active = s.active_section == section;
         el()
             .key(format!("nav-{}", label))
             .w_full()
-            .h(44.0)
+            .h(48.0)
             .px(16.0)
-            .radius(6.0)
+            .radius(8.0)
             .fill(if is_active { tok::accent(0, dark.unwrap_or(false)) } else { t.card })
             .on_press(move |s: &mut AppState| {
                 s.active_section = section;
@@ -71,25 +82,35 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 s.check_service_status();
             })
             .child(
-                text(label)
-                    .font(type_::BODY)
-                    .color(if is_active { t.text } else { t.text_secondary })
+                row()
+                    .gap(12.0)
+                    .center_y()
+                    .child(
+                        text(icon)
+                            .font(type_::BODY)
+                            .color(if is_active { t.text } else { t.text_secondary })
+                    )
+                    .child(
+                        text(label)
+                            .font(type_::BODY)
+                            .color(if is_active { t.text } else { t.text_secondary })
+                    )
             )
     };
 
     let sidebar = col()
         .key("sidebar")
-        .w(200.0)
+        .w(220.0)
         .h_full()
         .fill(t.card)
-        .px(12.0)
-        .py(12.0)
+        .px(16.0)
+        .py(16.0)
         .gap(8.0)
-        .child(nav_item(Section::Service, "Служба"))
-        .child(nav_item(Section::Strategies, "Стратегии"))
-        .child(nav_item(Section::Settings, "Настройки"))
-        .child(nav_item(Section::Diagnostics, "Диагностика"))
-        .child(nav_item(Section::Logs, "Логи"));
+        .child(nav_item(Section::Service, "Служба", "🔧"))
+        .child(nav_item(Section::Strategies, "Стратегии", "🚀"))
+        .child(nav_item(Section::Settings, "Настройки", "⚙️"))
+        .child(nav_item(Section::Diagnostics, "Диагностика", "🔍"))
+        .child(nav_item(Section::Logs, "Логи", "📋"));
 
     // Content area based on active section
     let content = match s.active_section {
@@ -124,8 +145,8 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
     let install_btn = el()
         .key("install-service")
-        .size(180.0, 40.0)
-        .radius(6.0)
+        .size(200.0, 44.0)
+        .radius(8.0)
         .fill(if s.service_installed { t.control_off } else { tok::accent(0, true) })
         .on_press(|s: &mut AppState| {
             if let Err(e) = s.install_service() {
@@ -133,15 +154,19 @@ fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
             }
         })
         .child(
-            text(if s.service_installed { "Переустановить" } else { "Установить службу" })
-                .font(type_::BODY)
-                .color(t.text)
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(text(if s.service_installed { "🔄" } else { "📦" }).font(type_::BODY).color(t.text))
+                .child(text(if s.service_installed { "Переустановить" } else { "Установить службу" })
+                    .font(type_::BODY)
+                    .color(t.text))
         );
 
     let remove_btn = el()
         .key("remove-service")
-        .size(180.0, 40.0)
-        .radius(6.0)
+        .size(200.0, 44.0)
+        .radius(8.0)
         .fill(t.control_off)
         .on_press(|s: &mut AppState| {
             if let Err(e) = s.remove_service() {
@@ -149,15 +174,19 @@ fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
             }
         })
         .child(
-            text("Удалить службу")
-                .font(type_::BODY)
-                .color(t.text)
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(text("🗑️").font(type_::BODY).color(t.text))
+                .child(text("Удалить службу")
+                    .font(type_::BODY)
+                    .color(t.text))
         );
 
     let start_service_btn = el()
         .key("start-service")
-        .size(180.0, 40.0)
-        .radius(6.0)
+        .size(200.0, 44.0)
+        .radius(8.0)
         .fill(if s.service_running { t.control_off } else { tok::accent(0, true) })
         .on_press(|s: &mut AppState| {
             if let Err(e) = s.start_service() {
@@ -165,15 +194,19 @@ fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
             }
         })
         .child(
-            text(if s.service_running { "Запущена" } else { "Запустить службу" })
-                .font(type_::BODY)
-                .color(t.text)
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(text("▶️").font(type_::BODY).color(t.text))
+                .child(text(if s.service_running { "Запущена" } else { "Запустить службу" })
+                    .font(type_::BODY)
+                    .color(t.text))
         );
 
     let stop_service_btn = el()
         .key("stop-service")
-        .size(180.0, 40.0)
-        .radius(6.0)
+        .size(200.0, 44.0)
+        .radius(8.0)
         .fill(if s.service_running { tok::accent(0, true) } else { t.control_off })
         .on_press(|s: &mut AppState| {
             if let Err(e) = s.stop_service() {
@@ -181,9 +214,13 @@ fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
             }
         })
         .child(
-            text(if s.service_running { "Остановить службу" } else { "Остановлена" })
-                .font(type_::BODY)
-                .color(t.text)
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(text("⏸️").font(type_::BODY).color(t.text))
+                .child(text(if s.service_running { "Остановить службу" } else { "Остановлена" })
+                    .font(type_::BODY)
+                    .color(t.text))
         );
 
     let service_section = SettingsSection::new("service", "Статус службы")
@@ -230,8 +267,8 @@ fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
 fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
     let start_general_btn = el()
         .key("start-general")
-        .size(180.0, 40.0)
-        .radius(6.0)
+        .size(200.0, 44.0)
+        .radius(8.0)
         .fill(tok::accent(0, true))
         .on_press(|s: &mut AppState| {
             if let Err(e) = s.start_strategy("general") {
@@ -239,15 +276,19 @@ fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
             }
         })
         .child(
-            text("Запустить: general")
-                .font(type_::BODY)
-                .color(t.text)
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(text("🌐").font(type_::BODY).color(t.text))
+                .child(text("Запустить: general")
+                    .font(type_::BODY)
+                    .color(t.text))
         );
 
     let start_alt_btn = el()
         .key("start-alt")
-        .size(180.0, 40.0)
-        .radius(6.0)
+        .size(200.0, 44.0)
+        .radius(8.0)
         .fill(tok::accent(0, true))
         .on_press(|s: &mut AppState| {
             if let Err(e) = s.start_strategy("ALT") {
@@ -255,15 +296,19 @@ fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
             }
         })
         .child(
-            text("Запустить: ALT")
-                .font(type_::BODY)
-                .color(t.text)
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(text("🔀").font(type_::BODY).color(t.text))
+                .child(text("Запустить: ALT")
+                    .font(type_::BODY)
+                    .color(t.text))
         );
 
     let start_fake_btn = el()
         .key("start-fake")
-        .size(180.0, 40.0)
-        .radius(6.0)
+        .size(200.0, 44.0)
+        .radius(8.0)
         .fill(tok::accent(0, true))
         .on_press(|s: &mut AppState| {
             if let Err(e) = s.start_strategy("FAKE") {
@@ -271,15 +316,19 @@ fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
             }
         })
         .child(
-            text("Запустить: FAKE")
-                .font(type_::BODY)
-                .color(t.text)
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(text("🎭").font(type_::BODY).color(t.text))
+                .child(text("Запустить: FAKE")
+                    .font(type_::BODY)
+                    .color(t.text))
         );
 
     let stop_strategy_btn = el()
         .key("stop-strategy")
-        .size(180.0, 40.0)
-        .radius(6.0)
+        .size(200.0, 44.0)
+        .radius(8.0)
         .fill(t.control_off)
         .on_press(|s: &mut AppState| {
             if let Err(e) = s.stop_strategy() {
@@ -287,9 +336,13 @@ fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
             }
         })
         .child(
-            text("Остановить стратегию")
-                .font(type_::BODY)
-                .color(t.text)
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(text("⏹️").font(type_::BODY).color(t.text))
+                .child(text("Остановить стратегию")
+                    .font(type_::BODY)
+                    .color(t.text))
         );
 
     let strategy_section = SettingsSection::new("strategies", "Стратегии обхода")
@@ -315,16 +368,20 @@ fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
 fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
     let reload_lists_btn = el()
         .key("reload-lists")
-        .size(180.0, 40.0)
-        .radius(6.0)
+        .size(200.0, 44.0)
+        .radius(8.0)
         .fill(tok::accent(0, true))
         .on_press(|s: &mut AppState| {
             s.reload_lists();
         })
         .child(
-            text("Перечитать списки")
-                .font(type_::BODY)
-                .color(t.text)
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(text("🔄").font(type_::BODY).color(t.text))
+                .child(text("Перечитать списки")
+                    .font(type_::BODY)
+                    .color(t.text))
         );
 
     let settings_section = SettingsSection::new("settings", "Списки доменов и IP")
@@ -413,16 +470,20 @@ fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
 fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
     let run_diagnostics_btn = el()
         .key("run-diagnostics")
-        .size(200.0, 40.0)
-        .radius(6.0)
+        .size(220.0, 44.0)
+        .radius(8.0)
         .fill(tok::accent(0, true))
         .on_press(|s: &mut AppState| {
             s.run_diagnostics();
         })
         .child(
-            text("Запустить диагностику")
-                .font(type_::BODY)
-                .color(t.text)
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(text("🔍").font(type_::BODY).color(t.text))
+                .child(text("Запустить диагностику")
+                    .font(type_::BODY)
+                    .color(t.text))
         );
 
     let diagnostics_display = col()
@@ -456,16 +517,20 @@ fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El 
 fn build_logs_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
     let clear_logs_btn = el()
         .key("clear-logs")
-        .size(180.0, 40.0)
-        .radius(6.0)
+        .size(200.0, 44.0)
+        .radius(8.0)
         .fill(t.control_off)
         .on_press(|s: &mut AppState| {
             s.clear_logs();
         })
         .child(
-            text("Очистить логи")
-                .font(type_::BODY)
-                .color(t.text)
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(text("🗑️").font(type_::BODY).color(t.text))
+                .child(text("Очистить логи")
+                    .font(type_::BODY)
+                    .color(t.text))
         );
 
     let logs_text = if s.logs.is_empty() {
