@@ -1,5 +1,5 @@
 /// Main application state
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct AppState {
     pub active_strategy: Option<String>,
     pub service_installed: bool,
@@ -9,12 +9,7 @@ pub struct AppState {
 
 impl AppState {
     pub fn new() -> Self {
-        Self {
-            active_strategy: None,
-            service_installed: false,
-            service_running: false,
-            is_admin: false,
-        }
+        Self::default()
     }
 
     /// Check if running with admin privileges
@@ -28,11 +23,5 @@ impl AppState {
         // TODO: Use sc query to check service status
         self.service_installed = false;
         self.service_running = false;
-    }
-}
-
-impl Default for AppState {
-    fn default() -> Self {
-        Self::new()
     }
 }
