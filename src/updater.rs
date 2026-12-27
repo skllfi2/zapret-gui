@@ -349,7 +349,7 @@ impl BinaryUpdater {
 
 /// If `dir` contains exactly one entry, return its path (the archive root folder).
 fn find_single_child(dir: &Path) -> Option<PathBuf> {
-    let mut entries = fs::read_dir(dir).ok()?;
+    let entries = fs::read_dir(dir).ok()?;
     let mut first = None;
     let mut count = 0;
     for e in entries.flatten() {
