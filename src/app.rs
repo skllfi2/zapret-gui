@@ -82,6 +82,8 @@ pub struct AppState {
     pub toasts: ToastHost,
     pub dark: Option<bool>,
     pub remove_state: ConfirmState,
+    // UI: modal confirming a binary update (index into available_updates)
+    pub pending_update: Option<usize>,
 }
 
 impl AppState {

@@ -8,6 +8,7 @@ use rune::{Color, El, Tx, col, el, row, text, text_input, TextStyle};
 use rune::tok::{self, type_, motion};
 use anomaly_rune_ui::{
     Paint, SettingsSection, SettingsRow, StatusPill, Tone, Toast, ConfirmButton, Callout,
+    ModalPanel, ModalSheet, ModalWidth, ScrimBounds,
 };
 
 /// Helper to create a hover color (slightly lighter than base)
@@ -878,10 +879,10 @@ fn build_binary_updates_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
                     .fill(tok::accent(0, true))
                     .motion(motion::SNAP)
                     .help(format!("Обновить {} до версии {}", update.name, update.available_version))
-                    .on_press(move |s: &mut AppState| {
-                        if let Err(e) = s.apply_binary_update(idx) {
-                            eprintln!("Error applying update: {}", e);
-                        }
+                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                        // Open confirmation modal instead of applying directly
+                        s.pending_update = Some(idx);
+                        tx.instant();
                     })
                     .child(
                         text("Обновить")
@@ -930,6 +931,63 @@ fn build_binary_updates_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
         .child(updates_section.build(p))
         .child(check_updates_btn)
         .child(updates_list)
+}
+
+/// Mount the update-confirmation modal when a binary update is pending.
+/// Shows update details (name, version transition, size) with Confirm/Cancel.
+pub fn mount_update_modal(s: &AppState, p: Paint, layer: &mut Vec<El>) {
+    let Some(idx) = s.pending_update else { return };
+    let Some(update) = s.available_updates.get(idx) else { return };
+
+    // Clone owned data so closures don't borrow from `s` (must be 'static)
+    let name = update.name.clone();
+    let description = format!(
+        "{}: {} → {} ({:.1} МБ)\n\nСлужба будет перезапущена после обновления.",
+        update.name, update.current_version, update.available_version,
+        update.size_bytes as f64 / 1_048_576.0
+    );
+    let title = format!("Обновление {}", name);
+
+    let cancel_btn = el()
+        .key("modal-cancel")
+        .size(120.0, 38.0)
+        .radius(8.0)
+        .fill(p.k.c.pressed)
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            s.pending_update = None;
+            tx.instant();
+        })
+        .child(text("Отмена").font(type_::BODY).color(p.text()));
+
+    let confirm_btn = el()
+        .key("modal-confirm")
+        .size(140.0, 38.0)
+        .radius(8.0)
+        .fill(tok::accent(0, p.dark()))
+        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+            s.pending_update = None;
+            if let Err(e) = s.apply_binary_update(idx) {
+                s.toasts.push(Toast::danger("Ошибка обновления").description(e), tx);
+            } else {
+                s.toasts.push(Toast::success(format!("{} обновлён", name)), tx);
+            }
+            tx.instant();
+        })
+        .child(text("Обновить").font(type_::BODY).color(p.text()));
+
+    let panel = ModalPanel::alert("update-confirm", title, ModalWidth::Narrow)
+        .description(description)
+        .button(cancel_btn)
+        .button(confirm_btn)
+        .build(p);
+
+    ModalSheet::new("update-confirm-sheet", panel)
+        .bounds(ScrimBounds::Window)
+        .click_outside(true)
+        .on_close(|s: &mut AppState| {
+            s.pending_update = None;
+        })
+        .mount(p, layer);
 }
 
 /// Build the about section view

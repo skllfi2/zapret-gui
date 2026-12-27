@@ -161,8 +161,9 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         )
         .child(status_bar);
 
-    // Mount overlay layer (toasts) above the window
+    // Mount overlay layer (modal + toasts) above the window
     let mut layer: Vec<El> = Vec::new();
+    views::mount_update_modal(s, p, &mut layer);
     ToastOverlay::new(&s.toasts, |s: &mut AppState| &mut s.toasts)
         .on_action(|_s: &mut AppState, _toast_id, _action_id, _tx| {
             // toast auto-dismisses after action
