@@ -213,6 +213,8 @@ impl AppState {
 
     /// Run diagnostics (netsh winsock reset, ipconfig /flushdns, etc.)
     pub fn run_diagnostics(&mut self) {
+        self.set_loading(true, "Запуск диагностики...");
+        self.clear_error();
         self.log("Running diagnostics...");
         
         // Use the new aggregated report API
@@ -220,6 +222,14 @@ impl AppState {
         
         self.diagnostics_output = report.detailed_report();
         self.log(report.summary());
+        self.set_loading(false, "");
+        
+        if report.all_passed() {
+            self.set_error("Диагностика завершена успешно");
+        } else {
+            self.set_error(format!("Диагностика завершена с ошибками: {}/{} проверок провалено", 
+                report.failed_checks, report.total_checks));
+        }
     }
 
     /// Check if running with admin privileges
@@ -508,17 +518,35 @@ impl AppState {
 
     /// Start a strategy using winws2.exe
     pub fn start_strategy(&mut self, strategy_name: &str) -> Result<(), String> {
+        self.set_loading(true, format!("Запуск стратегии {}...", strategy_name));
+        self.clear_error();
+        
         // Stop existing process if any
-        self.stop_strategy()?;
+        if let Err(e) = self.stop_strategy() {
+            self.set_loading(false, "");
+            self.set_error(format!("Ошибка остановки предыдущей стратегии: {}", e));
+            return Err(e);
+        }
 
         let bin_path = std::env::current_exe()
-            .map_err(|e| format!("Failed to get exe path: {}", e))?
+            .map_err(|e| {
+                self.set_loading(false, "");
+                self.set_error(format!("Не удалось получить путь к exe: {}", e));
+                format!("Failed to get exe path: {}", e)
+            })?
             .parent()
             .map(|p| p.join("bin").join("winws2.exe"))
-            .ok_or("Failed to construct bin path")?;
+            .ok_or_else(|| {
+                self.set_loading(false, "");
+                self.set_error("Не удалось constructing путь к bin");
+                "Failed to construct bin path"
+            })?;
 
         if !bin_path.exists() {
-            return Err(format!("winws2.exe not found at {:?}", bin_path));
+            self.set_loading(false, "");
+            let msg = format!("winws2.exe не найден: {:?}", bin_path);
+            self.set_error(&msg);
+            return Err(msg);
         }
 
         let adapter = ProcessAdapter::new(bin_path.to_string_lossy().to_string());
@@ -543,11 +571,16 @@ impl AppState {
                     }
                 }
                 self.active_strategy = Some(strategy_name.to_string());
+                self.set_loading(false, "");
+                self.set_error(format!("Стратегия {} запущена успешно", strategy_name));
                 Ok(())
             }
             Err(e) => {
+                self.set_loading(false, "");
+                let msg = format!("Ошибка запуска стратегии {}: {}", strategy_name, e);
+                self.set_error(&msg);
                 self.log(format!("Failed to start strategy {}: {}", strategy_name, e));
-                Err(e.to_string())
+                Err(msg)
             }
         }
     }

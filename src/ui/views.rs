@@ -327,6 +327,8 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
 
     col()
         .gap(16.0)
+        .child(build_loading_indicator(s, t))
+        .child(build_error_message(s, t))
         .child(strategy_section.build(p))
         .child(
             row()
@@ -675,6 +677,8 @@ pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme) ->
 
     col()
         .gap(16.0)
+        .child(build_loading_indicator(s, t))
+        .child(build_error_message(s, t))
         .child(diagnostics_section.build(p))
         .child(run_diagnostics_btn)
         .child(diagnostics_display)
