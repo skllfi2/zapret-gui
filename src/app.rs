@@ -309,12 +309,12 @@ impl AppState {
     pub fn remove_service(&mut self) -> Result<(), String> {
         match ServiceAdapter::remove_service("zapret") {
             Ok(_) => {
-                self.logs.push("Service 'zapret' removed successfully".to_string());
+                self.log("Service 'zapret' removed successfully");
                 self.check_service_status();
                 Ok(())
             }
             Err(e) => {
-                self.logs.push(format!("Failed to remove service: {}", e));
+                self.log(format!("Failed to remove service: {}", e));
                 Err(e.to_string())
             }
         }
@@ -324,12 +324,12 @@ impl AppState {
     pub fn start_service(&mut self) -> Result<(), String> {
         match ServiceAdapter::start_service("zapret") {
             Ok(_) => {
-                self.logs.push("Service 'zapret' started".to_string());
+                self.log("Service 'zapret' started");
                 self.check_service_status();
                 Ok(())
             }
             Err(e) => {
-                self.logs.push(format!("Failed to start service: {}", e));
+                self.log(format!("Failed to start service: {}", e));
                 Err(e.to_string())
             }
         }
@@ -339,12 +339,12 @@ impl AppState {
     pub fn stop_service(&mut self) -> Result<(), String> {
         match ServiceAdapter::stop_service("zapret") {
             Ok(_) => {
-                self.logs.push("Service 'zapret' stopped".to_string());
+                self.log("Service 'zapret' stopped");
                 self.check_service_status();
                 Ok(())
             }
             Err(e) => {
-                self.logs.push(format!("Failed to stop service: {}", e));
+                self.log(format!("Failed to stop service: {}", e));
                 Err(e.to_string())
             }
         }
@@ -377,16 +377,20 @@ impl AppState {
 
         match adapter.run_strategy(&args) {
             Ok(output) => {
-                self.logs.push(format!("Strategy {} started", strategy_name));
-                self.logs.extend(output.stdout.lines().map(|s| s.to_string()));
+                self.log(format!("Strategy {} started", strategy_name));
+                for line in output.stdout.lines() {
+                    self.log(line);
+                }
                 if !output.stderr.is_empty() {
-                    self.logs.extend(output.stderr.lines().map(|s| s.to_string()));
+                    for line in output.stderr.lines() {
+                        self.log(line);
+                    }
                 }
                 self.active_strategy = Some(strategy_name.to_string());
                 Ok(())
             }
             Err(e) => {
-                self.logs.push(format!("Failed to start strategy {}: {}", strategy_name, e));
+                self.log(format!("Failed to start strategy {}: {}", strategy_name, e));
                 Err(e.to_string())
             }
         }
@@ -397,12 +401,12 @@ impl AppState {
         if let Some(mut child) = self.process.take() {
             match child.kill() {
                 Ok(_) => {
-                    self.logs.push("Strategy stopped".to_string());
+                    self.log("Strategy stopped");
                     self.active_strategy = None;
                     Ok(())
                 }
                 Err(e) => {
-                    self.logs.push(format!("Failed to stop strategy: {}", e));
+                    self.log(format!("Failed to stop strategy: {}", e));
                     Err(e.to_string())
                 }
             }
@@ -445,7 +449,7 @@ impl AppState {
     /// Toggle game filter (UDP/TCP ports > 1023)
     pub fn toggle_game_filter(&mut self) {
         self.game_filter_enabled = !self.game_filter_enabled;
-        self.logs.push(format!(
+        self.log(format!(
             "Game filter {}",
             if self.game_filter_enabled { "enabled" } else { "disabled" }
         ));
@@ -454,7 +458,7 @@ impl AppState {
     /// Toggle IPSet filter (filter by ipset-all.txt ranges)
     pub fn toggle_ipset_filter(&mut self) {
         self.ipset_filter_enabled = !self.ipset_filter_enabled;
-        self.logs.push(format!(
+        self.log(format!(
             "IPSet filter {}",
             if self.ipset_filter_enabled { "enabled" } else { "disabled" }
         ));
@@ -513,7 +517,7 @@ impl AppState {
     /// Toggle auto-update check
     pub fn toggle_auto_update(&mut self) {
         self.auto_update_enabled = !self.auto_update_enabled;
-        self.logs.push(format!(
+        self.log(format!(
             "Auto-update check {}",
             if self.auto_update_enabled { "enabled" } else { "disabled" }
         ));
@@ -622,7 +626,7 @@ impl AppState {
             "alt" => "off".to_string(),
             _ => "off".to_string(),
         };
-        self.logs.push(format!("YouTube WS mode: {}", self.youtube_ws_mode));
+        self.log(format!("YouTube WS mode: {}", self.youtube_ws_mode));
     }
 
     /// Replace active fakes with alternatives from bin/
