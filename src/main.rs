@@ -5,17 +5,22 @@ mod ui;
 mod zapret;
 
 use app::{AppState, Section};
-use rune::{AppSpec, Cx, El, col, el, row, text};
-use rune::tok::{self, type_};
+use rune::{AppSpec, App, Cx, El, col, el, row, text, WindowOptions};
+use rune::tok::{self, type_, motion};
 use anomaly_rune_ui::{Paint, DensityProfile, SettingsSection, SettingsRow, StatusPill};
 
 fn main() {
     env_logger::init();
 
-    // Rune application entry point
-    rune::run(AppSpec::<AppState> {
+    // Create app with borderless window option
+    let spec = AppSpec::<AppState> {
         ..AppSpec::new("Zapret GUI", (900.0, 650.0), AppState::new, view)
-    });
+    };
+    
+    let app = App::new(spec)
+        .window_options(WindowOptions::default().borderless(true));
+    
+    app.run();
 }
 
 fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
@@ -23,7 +28,7 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let p = Paint::from_cx(cx, dark, DensityProfile::Utility);
     let t = tok::theme(dark.unwrap_or(false));
 
-    // Custom titlebar with status indicators
+    // Custom titlebar with status indicators and animations
     let titlebar = row()
         .window_drag()
         .key("titlebar")
@@ -33,6 +38,7 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .px(16.0)
         .center_y()
         .gap(12.0)
+        .motion(motion::SNAP)
         .child(
             text("⚡ Zapret GUI")
                 .font(type_::TITLE)
@@ -55,6 +61,7 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .size(32.0, 32.0)
                 .radius(6.0)
                 .fill(t.control_off)
+                .motion(motion::SNAP)
                 .on_press(|_: &mut AppState| {
                     eprintln!("Close button pressed");
                 })
@@ -65,7 +72,7 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 )
         );
 
-    // Sidebar navigation with icons
+    // Sidebar navigation with icons and animations
     let nav_item = |section: Section, label: &str, icon: &str| -> El {
         let is_active = s.active_section == section;
         el()
@@ -75,6 +82,7 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             .px(16.0)
             .radius(8.0)
             .fill(if is_active { tok::accent(0, dark.unwrap_or(false)) } else { t.card })
+            .motion(motion::GLIDE)
             .on_press(move |s: &mut AppState| {
                 s.active_section = section;
                 // Refresh statuses when switching sections
