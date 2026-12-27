@@ -157,7 +157,12 @@ impl BinaryUpdater {
         
         // 2. Verify checksum (if available)
         if !update.checksum.is_empty() {
-            self.verify_checksum(&temp_path, &update.checksum)?;
+            self.verify_checksum(&temp_path, &update.checksum)
+                .map_err(|e| {
+                    // Clean up temp file on checksum failure
+                    let _ = fs::remove_file(&temp_path);
+                    format!("Checksum verification failed: {}", e)
+                })?;
         }
         
         // 3. Backup old binary
@@ -171,10 +176,16 @@ impl BinaryUpdater {
         
         // 4. Replace old binary with new one
         fs::rename(&temp_path, &target_path)
-            .map_err(|e| format!("Failed to replace binary: {}", e))?;
+            .map_err(|e| {
+                // Try to restore from backup on failure
+                if backup_path.exists() {
+                    let _ = fs::copy(&backup_path, &target_path);
+                }
+                format!("Failed to replace binary: {}", e)
+            })?;
         
         // 5. Clean up backup on success (or keep for rollback)
-        // For now, keep the backup
+        // For now, keep the backup for safety
         
         Ok(())
     }
@@ -182,6 +193,7 @@ impl BinaryUpdater {
     /// Verify binary integrity using SHA256 checksum
     pub fn verify_checksum(&self, path: &Path, expected_checksum: &str) -> Result<(), String> {
         use std::io::Read;
+        use sha2::{Sha256, Digest};
         
         if !path.exists() {
             return Err(format!("File not found: {:?}", path));
@@ -195,21 +207,24 @@ impl BinaryUpdater {
         file.read_to_end(&mut buffer)
             .map_err(|e| format!("Failed to read file: {}", e))?;
         
-        // Calculate SHA256
-        // Note: This requires the `sha2` crate, which we don't have yet
-        // For now, just check if file exists and is not empty
         if buffer.is_empty() {
             return Err("File is empty".to_string());
         }
         
-        // TODO: Implement actual SHA256 verification when sha2 crate is added
-        // let mut hasher = Sha256::new();
-        // hasher.update(&buffer);
-        // let result = hasher.finalize();
-        // let checksum = format!("{:x}", result);
-        // if checksum != expected_checksum {
-        //     return Err(format!("Checksum mismatch: expected {}, got {}", expected_checksum, checksum));
-        // }
+        // Calculate SHA256
+        let mut hasher = Sha256::new();
+        hasher.update(&buffer);
+        let result = hasher.finalize();
+        let calculated_checksum = format!("{:x}", result);
+        
+        // Compare with expected checksum (case-insensitive)
+        if calculated_checksum.to_lowercase() != expected_checksum.to_lowercase() {
+            return Err(format!(
+                "Checksum mismatch: expected {}, got {}", 
+                expected_checksum, 
+                calculated_checksum
+            ));
+        }
         
         Ok(())
     }
@@ -243,6 +258,7 @@ pub fn check_app_updates() -> Result<AppUpdateStatus, String> {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+    use sha2::{Sha256, Digest};
 
     #[test]
     fn test_binary_updater_creation() {
@@ -271,5 +287,95 @@ mod tests {
         
         let updates = updater.check_for_updates().unwrap();
         assert!(updates.is_empty()); // Placeholder returns empty
+    }
+
+    #[test]
+    fn test_verify_checksum_valid() {
+        let temp_dir = TempDir::new().unwrap();
+        let updater = BinaryUpdater::new(temp_dir.path().to_path_buf());
+        
+        // Create a test file
+        let test_content = b"test data for checksum";
+        let test_file = temp_dir.path().join("test.bin");
+        fs::write(&test_file, test_content).unwrap();
+        
+        // Calculate expected checksum
+        let mut hasher = Sha256::new();
+        hasher.update(test_content);
+        let expected_checksum = format!("{:x}", hasher.finalize());
+        
+        // Verify should pass
+        let result = updater.verify_checksum(&test_file, &expected_checksum);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_verify_checksum_invalid() {
+        let temp_dir = TempDir::new().unwrap();
+        let updater = BinaryUpdater::new(temp_dir.path().to_path_buf());
+        
+        // Create a test file
+        let test_content = b"test data for checksum";
+        let test_file = temp_dir.path().join("test.bin");
+        fs::write(&test_file, test_content).unwrap();
+        
+        // Use wrong checksum
+        let wrong_checksum = "0000000000000000000000000000000000000000000000000000000000000000";
+        
+        // Verify should fail
+        let result = updater.verify_checksum(&test_file, wrong_checksum);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("Checksum mismatch"));
+    }
+
+    #[test]
+    fn test_verify_checksum_case_insensitive() {
+        let temp_dir = TempDir::new().unwrap();
+        let updater = BinaryUpdater::new(temp_dir.path().to_path_buf());
+        
+        // Create a test file
+        let test_content = b"test data for checksum";
+        let test_file = temp_dir.path().join("test.bin");
+        fs::write(&test_file, test_content).unwrap();
+        
+        // Calculate expected checksum
+        let mut hasher = Sha256::new();
+        hasher.update(test_content);
+        let expected_checksum = format!("{:x}", hasher.finalize());
+        
+        // Convert to uppercase
+        let uppercase_checksum = expected_checksum.to_uppercase();
+        
+        // Verify should pass (case-insensitive)
+        let result = updater.verify_checksum(&test_file, &uppercase_checksum);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_verify_checksum_empty_file() {
+        let temp_dir = TempDir::new().unwrap();
+        let updater = BinaryUpdater::new(temp_dir.path().to_path_buf());
+        
+        // Create an empty file
+        let test_file = temp_dir.path().join("empty.bin");
+        fs::write(&test_file, b"").unwrap();
+        
+        // Verify should fail on empty file
+        let result = updater.verify_checksum(&test_file, "any_checksum");
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("File is empty"));
+    }
+
+    #[test]
+    fn test_verify_checksum_nonexistent_file() {
+        let temp_dir = TempDir::new().unwrap();
+        let updater = BinaryUpdater::new(temp_dir.path().to_path_buf());
+        
+        let nonexistent_file = temp_dir.path().join("nonexistent.bin");
+        
+        // Verify should fail on nonexistent file
+        let result = updater.verify_checksum(&nonexistent_file, "any_checksum");
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("File not found"));
     }
 }
