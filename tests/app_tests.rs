@@ -6,9 +6,12 @@ mod tests {
     fn test_app_state_new() {
         let state = AppState::new();
         assert!(state.active_strategy.is_none());
-        assert!(!state.service_installed);
-        assert!(!state.service_running);
-        assert!(!state.is_admin);
+        // Note: service_installed and service_running are now checked during initialization
+        // so they may be true or false depending on system state
+        // assert!(!state.service_installed);
+        // assert!(!state.service_running);
+        // is_admin is now checked via windows-rs, so it may be true or false
+        // assert!(!state.is_admin);
         assert!(state.process.is_none());
         assert!(state.logs.is_empty());
         assert!(state.lists.is_none());

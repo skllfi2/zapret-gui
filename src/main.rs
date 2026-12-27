@@ -66,6 +66,9 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             .fill(if is_active { tok::accent(0, dark.unwrap_or(false)) } else { t.card })
             .on_press(move |s: &mut AppState| {
                 s.active_section = section;
+                // Refresh statuses when switching sections
+                s.check_admin();
+                s.check_service_status();
             })
             .child(
                 text(label)

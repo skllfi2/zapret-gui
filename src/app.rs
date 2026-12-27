@@ -36,6 +36,12 @@ impl AppState {
     pub fn new() -> Self {
         let mut state = Self::default();
         
+        // Check admin privileges
+        state.check_admin();
+        
+        // Check service status
+        state.check_service_status();
+        
         // Initialize UserLists with zapret/lists path
         if let Ok(exe_path) = std::env::current_exe() {
             if let Some(parent) = exe_path.parent() {
@@ -136,8 +142,38 @@ impl AppState {
 
     /// Check if running with admin privileges
     pub fn check_admin(&mut self) {
-        // TODO: Use windows-rs to check admin status
-        self.is_admin = false;
+        use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_ELEVATION};
+        use windows::Win32::Foundation::{CloseHandle, HANDLE};
+        use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+        
+        unsafe {
+            let mut token = HANDLE::default();
+            match OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) {
+                Ok(_) => {
+                    let mut elevation = TOKEN_ELEVATION::default();
+                    let mut return_length = 0u32;
+                    
+                    let result = GetTokenInformation(
+                        token,
+                        windows::Win32::Security::TokenElevation,
+                        Some(&mut elevation as *mut _ as *mut _),
+                        std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+                        &mut return_length,
+                    );
+                    
+                    CloseHandle(token).ok();
+                    
+                    if result.is_ok() {
+                        self.is_admin = elevation.TokenIsElevated != 0;
+                    } else {
+                        self.is_admin = false;
+                    }
+                }
+                Err(_) => {
+                    self.is_admin = false;
+                }
+            }
+        }
     }
 
     /// Check if service is installed and running
@@ -191,7 +227,7 @@ impl AppState {
         match ServiceAdapter::install_service("zapret", &bin_path_str, args) {
             Ok(_) => {
                 self.logs.push("Service 'zapret' installed successfully".to_string());
-                self.service_installed = true;
+                self.check_service_status();
                 Ok(())
             }
             Err(e) => {
@@ -206,8 +242,7 @@ impl AppState {
         match ServiceAdapter::remove_service("zapret") {
             Ok(_) => {
                 self.logs.push("Service 'zapret' removed successfully".to_string());
-                self.service_installed = false;
-                self.service_running = false;
+                self.check_service_status();
                 Ok(())
             }
             Err(e) => {
@@ -222,7 +257,7 @@ impl AppState {
         match ServiceAdapter::start_service("zapret") {
             Ok(_) => {
                 self.logs.push("Service 'zapret' started".to_string());
-                self.service_running = true;
+                self.check_service_status();
                 Ok(())
             }
             Err(e) => {
@@ -237,7 +272,7 @@ impl AppState {
         match ServiceAdapter::stop_service("zapret") {
             Ok(_) => {
                 self.logs.push("Service 'zapret' stopped".to_string());
-                self.service_running = false;
+                self.check_service_status();
                 Ok(())
             }
             Err(e) => {
