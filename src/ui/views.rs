@@ -275,6 +275,7 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
 
     // Filters as Switch toggles (auto-restart service on change)
     let game_filter_switch = Switch::new(s.game_filter_enabled)
+        .web()
         .key("toggle-game-filter")
         .label("Game Filter")
         .description("Фильтр игрового трафика (UDP/TCP порты > 1023)")
@@ -285,6 +286,7 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
         .build(p.k);
 
     let ipset_filter_switch = Switch::new(s.ipset_filter_enabled)
+        .web()
         .key("toggle-ipset-filter")
         .label("IPSet Filter")
         .description("Фильтр по IP наборам из ipset-all.txt")
@@ -295,6 +297,7 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
         .build(p.k);
 
     let auto_update_switch = Switch::new(s.auto_update_enabled)
+        .web()
         .key("toggle-auto-update")
         .label("Автообновление")
         .description("Автоматически проверять обновления при запуске")
