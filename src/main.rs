@@ -10,12 +10,17 @@ use rune::tok;
 use anomaly_rune_ui::{Paint, DensityProfile};
 use ui::views;
 
+/// Application version
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Application name
+pub const APP_NAME: &str = "Zapret GUI";
+
 fn main() {
     env_logger::init();
 
     // Create app with borderless window option
     let spec = AppSpec::<AppState> {
-        ..AppSpec::new("Zapret GUI", (900.0, 650.0), AppState::new, view)
+        ..AppSpec::new(APP_NAME, (900.0, 650.0), AppState::new, view)
     };
     
     let app = App::new(spec)

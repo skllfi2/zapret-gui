@@ -677,10 +677,22 @@ pub fn build_titlebar(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
         .gap(12.0)
         .motion(motion::SNAP)
         .child(
-            text("⚡ Zapret GUI")
-                .font(type_::TITLE)
-                .color(t.text)
-                .grow(1.0)
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(
+                    text("⚡ Zapret GUI")
+                        .font(type_::TITLE)
+                        .color(t.text)
+                )
+                .child(
+                    text(format!("v{}", env!("CARGO_PKG_VERSION")))
+                        .font(type_::BODY)
+                        .color(t.text_secondary)
+                )
+        )
+        .child(
+            col().grow(1.0)
         )
         .child(
             StatusPill::new(
