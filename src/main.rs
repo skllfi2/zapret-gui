@@ -4,8 +4,8 @@ mod diagnostics;
 mod ui;
 mod zapret;
 
-use app::{AppState, Section};
-use rune::{AppSpec, App, Cx, El, col, el, row, text, WindowOptions};
+use app::{AppState, Section, EditingList};
+use rune::{AppSpec, App, Cx, El, col, el, row, text, text_input, TextStyle, WindowOptions};
 use rune::tok::{self, type_, motion};
 use anomaly_rune_ui::{Paint, DensityProfile, SettingsSection, SettingsRow, StatusPill};
 
@@ -374,104 +374,269 @@ fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
 }
 
 fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
-    let reload_lists_btn = el()
-        .key("reload-lists")
-        .size(200.0, 44.0)
-        .radius(8.0)
-        .fill(tok::accent(0, true))
-        .on_press(|s: &mut AppState| {
-            s.reload_lists();
-        })
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(text("🔄").font(type_::BODY).color(t.text))
-                .child(text("Перечитать списки")
-                    .font(type_::BODY)
-                    .color(t.text))
-        );
+    // Helper to create a button with icon and label
+    let make_btn = |key: &str, icon: &str, label: &str, accent: bool, on_press: fn(&mut AppState)| -> El {
+        el()
+            .key(key)
+            .size(200.0, 44.0)
+            .radius(8.0)
+            .fill(if accent { tok::accent(0, true) } else { t.control_off })
+            .motion(motion::SNAP)
+            .on_press(move |s: &mut AppState| on_press(s))
+            .child(
+                row()
+                    .gap(8.0)
+                    .center_y()
+                    .child(text(icon).font(type_::BODY).color(t.text))
+                    .child(text(label).font(type_::BODY).color(t.text))
+            )
+    };
 
-    let settings_section = SettingsSection::new("settings", "Списки доменов и IP")
+    // P0: Filter toggles
+    let game_filter_btn = make_btn(
+        "toggle-game-filter",
+        if s.game_filter_enabled { "🎮" } else { "🎮" },
+        if s.game_filter_enabled { "Game Filter: ВКЛ" } else { "Game Filter: ВЫКЛ" },
+        s.game_filter_enabled,
+        |s: &mut AppState| s.toggle_game_filter(),
+    );
+
+    let ipset_filter_btn = make_btn(
+        "toggle-ipset-filter",
+        "📡",
+        if s.ipset_filter_enabled { "IPSet Filter: ВКЛ" } else { "IPSet Filter: ВЫКЛ" },
+        s.ipset_filter_enabled,
+        |s: &mut AppState| s.toggle_ipset_filter(),
+    );
+
+    // P0: List editing
+    let edit_general_btn = make_btn(
+        "edit-general", "✏️", "Редактировать general", false,
+        |s: &mut AppState| s.begin_edit(EditingList::General),
+    );
+    let edit_exclude_btn = make_btn(
+        "edit-exclude", "✏️", "Редактировать exclude", false,
+        |s: &mut AppState| s.begin_edit(EditingList::Exclude),
+    );
+    let edit_ipset_btn = make_btn(
+        "edit-ipset", "✏️", "Редактировать ipset", false,
+        |s: &mut AppState| s.begin_edit(EditingList::Ipset),
+    );
+
+    let reload_lists_btn = make_btn(
+        "reload-lists", "🔄", "Перечитать списки", true,
+        |s: &mut AppState| s.reload_lists(),
+    );
+
+    // P1: Update buttons
+    let update_ipset_btn = make_btn(
+        "update-ipset", "⬇️", "Обновить IPSet", false,
+        |s: &mut AppState| s.update_ipset_list(),
+    );
+    let update_hosts_btn = make_btn(
+        "update-hosts", "📝", "Обновить hosts", false,
+        |s: &mut AppState| s.update_hosts_file(),
+    );
+    let check_updates_btn = make_btn(
+        "check-updates", "🔎", "Проверить обновления", false,
+        |s: &mut AppState| s.check_updates(),
+    );
+    let auto_update_btn = make_btn(
+        "toggle-auto-update", "⚙️",
+        if s.auto_update_enabled { "Автообновление: ВКЛ" } else { "Автообновление: ВЫКЛ" },
+        s.auto_update_enabled,
+        |s: &mut AppState| s.toggle_auto_update(),
+    );
+
+    // P2: YouTube WS, Replace Fakes, Run Tests
+    let youtube_ws_btn = make_btn(
+        "youtube-ws", "📺",
+        format!("YouTube WS: {}", if s.youtube_ws_mode.is_empty() { "выкл" } else { &s.youtube_ws_mode }).as_str(),
+        !s.youtube_ws_mode.is_empty() && s.youtube_ws_mode != "off",
+        |s: &mut AppState| s.cycle_youtube_ws(),
+    );
+    let replace_fakes_btn = make_btn(
+        "replace-fakes", "🎭", "Заменить фейки", false,
+        |s: &mut AppState| s.replace_active_fakes(),
+    );
+    let run_tests_btn = make_btn(
+        "run-tests", "🧪", "Запустить тесты", false,
+        |s: &mut AppState| s.run_tests(),
+    );
+
+    // Filters section
+    let filters_section = SettingsSection::new("filters", "Фильтры")
         .row(
-            SettingsRow::new("list-general-info", "list-general.txt")
-                .description(format!("Строк: {}", s.list_general.lines().count()))
+            SettingsRow::new("game-filter-info", "Game Filter")
+                .description("Фильтр игрового трафика (UDP/TCP порты > 1023)")
                 .build(p),
         )
         .row(
-            SettingsRow::new("list-exclude-info", "list-exclude.txt")
-                .description(format!("Строк: {}", s.list_exclude.lines().count()))
+            SettingsRow::new("ipset-filter-info", "IPSet Filter")
+                .description("Фильтр по IP наборам из ipset-all.txt")
                 .build(p),
+        );
+
+    // Update status display
+    let update_status_display = if s.update_status.is_empty() {
+        el().key("update-status-empty")
+    } else {
+        col()
+            .key("update-status")
+            .w_full()
+            .fill(t.bg)
+            .radius(6.0)
+            .px(12.0)
+            .py(8.0)
+            .child(text(&s.update_status).font(type_::BODY).color(t.text))
+    };
+
+    // List editing area (shown when editing)
+    let editing_area = if s.editing_list != EditingList::None {
+        let list_name = match s.editing_list {
+            EditingList::General => "list-general.txt",
+            EditingList::Exclude => "list-exclude.txt",
+            EditingList::Ipset => "ipset-all.txt",
+            EditingList::None => "",
+        };
+
+        let save_btn = el()
+            .key("save-editing")
+            .size(120.0, 40.0)
+            .radius(8.0)
+            .fill(tok::accent(0, true))
+            .motion(motion::SNAP)
+            .on_press(|s: &mut AppState| {
+                if let Err(e) = s.save_editing() {
+                    eprintln!("Error saving: {}", e);
+                }
+            })
+            .child(text("💾 Сохранить").font(type_::BODY).color(t.text));
+
+        let cancel_btn = el()
+            .key("cancel-editing")
+            .size(120.0, 40.0)
+            .radius(8.0)
+            .fill(t.control_off)
+            .motion(motion::SNAP)
+            .on_press(|s: &mut AppState| {
+                s.cancel_edit();
+            })
+            .child(text("✕ Отмена").font(type_::BODY).color(t.text));
+
+        col()
+            .key("editing-area")
+            .w_full()
+            .gap(8.0)
+            .child(text(format!("Редактирование: {}", list_name)).font(type_::TITLE).color(t.text))
+            .child(
+                text_input(&s.editing_buffer, TextStyle::new(13.0, 400.0))
+                    .key("list-editor")
+                    .w_full()
+                    .h(200.0)
+                    .fill(t.bg)
+                    .radius(6.0)
+            )
+            .child(
+                row()
+                    .gap(12.0)
+                    .child(save_btn)
+                    .child(cancel_btn)
+            )
+    } else {
+        el().key("no-editing")
+    };
+
+    // List displays (read-only view)
+    let list_displays = col()
+        .gap(12.0)
+        .child(
+            col()
+                .gap(4.0)
+                .child(text("list-general.txt").font(type_::BODY).color(t.text_secondary))
+                .child(
+                    col()
+                        .key("list-general-display")
+                        .w_full()
+                        .h(100.0)
+                        .fill(t.bg)
+                        .radius(6.0)
+                        .px(12.0)
+                        .py(8.0)
+                        .child(text(&s.list_general).font(type_::BODY).color(t.text))
+                )
         )
-        .row(
-            SettingsRow::new("ipset-all-info", "ipset-all.txt")
-                .description(format!("Строк: {}", s.ipset_all.lines().count()))
-                .build(p),
-        );
-
-    let list_general_display = col()
-        .key("list-general-display")
-        .w_full()
-        .h(150.0)
-        .fill(t.bg)
-        .radius(6.0)
-        .px(12.0)
-        .py(8.0)
         .child(
-            text(&s.list_general)
-                .font(type_::BODY)
-                .color(t.text)
-        );
-
-    let list_exclude_display = col()
-        .key("list-exclude-display")
-        .w_full()
-        .h(150.0)
-        .fill(t.bg)
-        .radius(6.0)
-        .px(12.0)
-        .py(8.0)
+            col()
+                .gap(4.0)
+                .child(text("list-exclude.txt").font(type_::BODY).color(t.text_secondary))
+                .child(
+                    col()
+                        .key("list-exclude-display")
+                        .w_full()
+                        .h(100.0)
+                        .fill(t.bg)
+                        .radius(6.0)
+                        .px(12.0)
+                        .py(8.0)
+                        .child(text(&s.list_exclude).font(type_::BODY).color(t.text))
+                )
+        )
         .child(
-            text(&s.list_exclude)
-                .font(type_::BODY)
-                .color(t.text)
-        );
-
-    let ipset_all_display = col()
-        .key("ipset-all-display")
-        .w_full()
-        .h(150.0)
-        .fill(t.bg)
-        .radius(6.0)
-        .px(12.0)
-        .py(8.0)
-        .child(
-            text(&s.ipset_all)
-                .font(type_::BODY)
-                .color(t.text)
+            col()
+                .gap(4.0)
+                .child(text("ipset-all.txt").font(type_::BODY).color(t.text_secondary))
+                .child(
+                    col()
+                        .key("ipset-all-display")
+                        .w_full()
+                        .h(100.0)
+                        .fill(t.bg)
+                        .radius(6.0)
+                        .px(12.0)
+                        .py(8.0)
+                        .child(text(&s.ipset_all).font(type_::BODY).color(t.text))
+                )
         );
 
     col()
         .gap(16.0)
-        .child(settings_section.build(p))
+        .child(filters_section.build(p))
+        .child(
+            row()
+                .gap(12.0)
+                .child(game_filter_btn)
+                .child(ipset_filter_btn)
+        )
+        .child(
+            row()
+                .gap(12.0)
+                .child(edit_general_btn)
+                .child(edit_exclude_btn)
+                .child(edit_ipset_btn)
+        )
+        .child(editing_area)
         .child(reload_lists_btn)
+        .child(list_displays)
         .child(
-            col()
-                .gap(8.0)
-                .child(text("list-general.txt").font(type_::BODY).color(t.text))
-                .child(list_general_display)
+            row()
+                .gap(12.0)
+                .child(update_ipset_btn)
+                .child(update_hosts_btn)
         )
         .child(
-            col()
-                .gap(8.0)
-                .child(text("list-exclude.txt").font(type_::BODY).color(t.text))
-                .child(list_exclude_display)
+            row()
+                .gap(12.0)
+                .child(check_updates_btn)
+                .child(auto_update_btn)
         )
+        .child(update_status_display)
         .child(
-            col()
-                .gap(8.0)
-                .child(text("ipset-all.txt").font(type_::BODY).color(t.text))
-                .child(ipset_all_display)
+            row()
+                .gap(12.0)
+                .child(youtube_ws_btn)
+                .child(replace_fakes_btn)
+                .child(run_tests_btn)
         )
 }
 

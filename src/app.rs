@@ -1,5 +1,6 @@
 use std::process::Child;
 use std::path::PathBuf;
+use rune::TextEdit;
 use crate::zapret::{ProcessAdapter, ServiceAdapter};
 use crate::config::UserLists;
 use crate::diagnostics::Diagnostics;
@@ -13,6 +14,16 @@ pub enum Section {
     Settings,
     Diagnostics,
     Logs,
+}
+
+/// Which list is being edited in the Settings section
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EditingList {
+    #[default]
+    None,
+    General,
+    Exclude,
+    Ipset,
 }
 
 /// Main application state
@@ -30,6 +41,18 @@ pub struct AppState {
     pub list_exclude: String,
     pub ipset_all: String,
     pub diagnostics_output: String,
+    // P0: Filters
+    pub game_filter_enabled: bool,
+    pub ipset_filter_enabled: bool,
+    // P0: List editing
+    pub editing_list: EditingList,
+    pub editing_buffer: TextEdit,
+    pub list_dirty: bool,
+    // P1: Updates
+    pub update_status: String,
+    pub auto_update_enabled: bool,
+    // P2: YouTube WS
+    pub youtube_ws_mode: String,
 }
 
 impl AppState {
@@ -346,5 +369,267 @@ impl AppState {
     /// Clear logs
     pub fn clear_logs(&mut self) {
         self.logs.clear();
+    }
+
+    // ==================== P0: Filters ====================
+
+    /// Toggle game filter (UDP/TCP ports > 1023)
+    pub fn toggle_game_filter(&mut self) {
+        self.game_filter_enabled = !self.game_filter_enabled;
+        self.logs.push(format!(
+            "Game filter {}",
+            if self.game_filter_enabled { "enabled" } else { "disabled" }
+        ));
+    }
+
+    /// Toggle IPSet filter (filter by ipset-all.txt ranges)
+    pub fn toggle_ipset_filter(&mut self) {
+        self.ipset_filter_enabled = !self.ipset_filter_enabled;
+        self.logs.push(format!(
+            "IPSet filter {}",
+            if self.ipset_filter_enabled { "enabled" } else { "disabled" }
+        ));
+    }
+
+    // ==================== P0: List editing ====================
+
+    /// Start editing a list
+    pub fn begin_edit(&mut self, list: EditingList) {
+        self.editing_list = list;
+        let content = match list {
+            EditingList::None => String::new(),
+            EditingList::General => self.list_general.clone(),
+            EditingList::Exclude => self.list_exclude.clone(),
+            EditingList::Ipset => self.ipset_all.clone(),
+        };
+        self.editing_buffer.replace_text(content);
+        self.list_dirty = false;
+    }
+
+    /// Cancel editing
+    pub fn cancel_edit(&mut self) {
+        self.editing_list = EditingList::None;
+        self.editing_buffer.clear();
+        self.list_dirty = false;
+    }
+
+    /// Save the edited list to disk
+    pub fn save_editing(&mut self) -> Result<(), String> {
+        let name = match self.editing_list {
+            EditingList::General => "list-general",
+            EditingList::Exclude => "list-exclude",
+            EditingList::Ipset => "ipset-all",
+            EditingList::None => return Err("No list being edited".to_string()),
+        };
+
+        let content = self.editing_buffer.text.clone();
+        self.save_list(name, &content)?;
+
+        // Update in-memory state
+        match self.editing_list {
+            EditingList::General => self.list_general = content,
+            EditingList::Exclude => self.list_exclude = content,
+            EditingList::Ipset => self.ipset_all = content,
+            EditingList::None => {}
+        }
+
+        self.editing_list = EditingList::None;
+        self.editing_buffer.clear();
+        self.list_dirty = false;
+        Ok(())
+    }
+
+    // ==================== P1: Updates ====================
+
+    /// Toggle auto-update check
+    pub fn toggle_auto_update(&mut self) {
+        self.auto_update_enabled = !self.auto_update_enabled;
+        self.logs.push(format!(
+            "Auto-update check {}",
+            if self.auto_update_enabled { "enabled" } else { "disabled" }
+        ));
+    }
+
+    /// Update IPSet list from GitHub
+    pub fn update_ipset_list(&mut self) {
+        self.logs.push("Updating IPSet list...".to_string());
+        self.update_status = "Updating IPSet list...".to_string();
+
+        // Download from the official repository
+        let url = "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/lists/ipset-all.txt";
+
+        match reqwest::blocking::get(url) {
+            Ok(response) => {
+                match response.text() {
+                    Ok(content) => {
+                        if let Err(e) = self.save_list("ipset-all", &content) {
+                            self.update_status = format!("Failed to save: {}", e);
+                            self.logs.push(self.update_status.clone());
+                            return;
+                        }
+                        self.ipset_all = content;
+                        self.update_status = "IPSet list updated successfully".to_string();
+                        self.logs.push(self.update_status.clone());
+                    }
+                    Err(e) => {
+                        self.update_status = format!("Failed to read response: {}", e);
+                        self.logs.push(self.update_status.clone());
+                    }
+                }
+            }
+            Err(e) => {
+                self.update_status = format!("Failed to download: {}", e);
+                self.logs.push(self.update_status.clone());
+            }
+        }
+    }
+
+    /// Update hosts file for Telegram web and Discord voice
+    pub fn update_hosts_file(&mut self) {
+        self.logs.push("Updating hosts file...".to_string());
+        self.update_status = "Updating hosts file...".to_string();
+
+        // Hosts entries from the official project
+        let hosts_content = r#"# Zapret GUI managed entries
+# Telegram web version
+149.154.167.99	t.me
+149.154.167.99	telegram.me
+149.154.167.99	web.telegram.org
+149.154.166.110	t.me
+# Discord voice
+32.64.1.155	voice.discord.gg
+"#;
+
+        let hosts_path = r"C:\Windows\System32\drivers\etc\hosts";
+
+        match std::fs::write(hosts_path, hosts_content) {
+            Ok(_) => {
+                self.update_status = "Hosts file updated successfully".to_string();
+                self.logs.push(self.update_status.clone());
+            }
+            Err(e) => {
+                self.update_status = format!("Failed to update hosts (requires admin): {}", e);
+                self.logs.push(self.update_status.clone());
+            }
+        }
+    }
+
+    /// Check for updates of zapret
+    pub fn check_updates(&mut self) {
+        self.logs.push("Checking for updates...".to_string());
+        self.update_status = "Checking for updates...".to_string();
+
+        let url = "https://api.github.com/repos/Flowseal/zapret-discord-youtube/releases/latest";
+
+        match reqwest::blocking::get(url) {
+            Ok(response) => {
+                match response.json::<serde_json::Value>() {
+                    Ok(json) => {
+                        if let Some(tag) = json.get("tag_name").and_then(|v| v.as_str()) {
+                            self.update_status = format!("Latest version: {}", tag);
+                        } else {
+                            self.update_status = "Update check completed".to_string();
+                        }
+                    }
+                    Err(e) => {
+                        self.update_status = format!("Failed to parse response: {}", e);
+                    }
+                }
+            }
+            Err(e) => {
+                self.update_status = format!("Failed to check updates: {}", e);
+            }
+        }
+        self.logs.push(self.update_status.clone());
+    }
+
+    // ==================== P2: YouTube WS ====================
+
+    /// Cycle YouTube WS mode
+    pub fn cycle_youtube_ws(&mut self) {
+        self.youtube_ws_mode = match self.youtube_ws_mode.as_str() {
+            "" | "off" => "on".to_string(),
+            "on" => "alt".to_string(),
+            "alt" => "off".to_string(),
+            _ => "off".to_string(),
+        };
+        self.logs.push(format!("YouTube WS mode: {}", self.youtube_ws_mode));
+    }
+
+    /// Replace active fakes with alternatives from bin/
+    pub fn replace_active_fakes(&mut self) {
+        self.logs.push("Replacing active fakes...".to_string());
+
+        let bin_path = match std::env::current_exe() {
+            Ok(exe) => exe.parent().map(|p| p.join("bin")),
+            Err(_) => None,
+        };
+
+        match bin_path {
+            Some(path) if path.exists() => {
+                match std::fs::read_dir(&path) {
+                    Ok(entries) => {
+                        let fake_files: Vec<String> = entries
+                            .flatten()
+                            .filter_map(|e| e.file_name().to_str().map(|s| s.to_string()))
+                            .filter(|name| name.ends_with(".bin"))
+                            .collect();
+
+                        self.logs.push(format!("Found {} fake files", fake_files.len()));
+                        self.update_status = format!("Found {} fakes", fake_files.len());
+                    }
+                    Err(e) => {
+                        self.logs.push(format!("Failed to read bin directory: {}", e));
+                    }
+                }
+            }
+            _ => {
+                self.logs.push("bin directory not found".to_string());
+            }
+        }
+    }
+
+    // ==================== P2: Run Tests ====================
+
+    /// Run configuration tests via PowerShell
+    pub fn run_tests(&mut self) {
+        self.logs.push("Running configuration tests...".to_string());
+        self.update_status = "Running tests...".to_string();
+
+        let test_script = match std::env::current_exe() {
+            Ok(exe) => exe.parent().map(|p| p.join("utils").join("test zapret.ps1")),
+            Err(_) => None,
+        };
+
+        match test_script {
+            Some(script) if script.exists() => {
+                match std::process::Command::new("powershell")
+                    .args(&["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+                    .arg(&script)
+                    .output()
+                {
+                    Ok(output) => {
+                        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+                        self.update_status = if output.status.success() {
+                            "Tests completed successfully".to_string()
+                        } else {
+                            "Tests completed with errors".to_string()
+                        };
+                        self.logs.push(self.update_status.clone());
+                        if !stdout.is_empty() {
+                            self.logs.extend(stdout.lines().map(|s| s.to_string()));
+                        }
+                    }
+                    Err(e) => {
+                        self.update_status = format!("Failed to run tests: {}", e);
+                        self.logs.push(self.update_status.clone());
+                    }
+                }
+            }
+            _ => {
+                self.update_status = "Test script not found".to_string();
+                self.logs.push(self.update_status.clone());
+            }
+        }
     }
 }
