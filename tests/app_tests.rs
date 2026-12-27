@@ -5,29 +5,33 @@ mod tests {
     #[test]
     fn test_app_state_new() {
         let state = AppState::new();
-        assert!(state.active_strategy.is_none());
-        // Note: service_installed and service_running are now checked during initialization
-        // so they may be true or false depending on system state
-        // assert!(!state.service_installed);
-        // assert!(!state.service_running);
-        // is_admin is now checked via windows-rs, so it may be true or false
-        // assert!(!state.is_admin);
+        
+        // Note: active_strategy may be set from registry during initialization
+        // Note: service_installed and service_running are checked during initialization
+        // Note: is_admin is checked via windows-rs
+        // Note: logs may contain entries from initialization (check_service_status, read_current_strategy)
+        
         assert!(state.process.is_none());
-        assert!(state.logs.is_empty());
-        assert!(state.lists.is_none());
-        assert!(state.list_general.is_empty());
-        assert!(state.list_exclude.is_empty());
-        assert!(state.ipset_all.is_empty());
+        // Lists may be initialized if zapret/lists exists
+        // assert!(state.lists.is_none());
+        // Lists content depends on file system
+        // assert!(state.list_general.is_empty());
+        // assert!(state.list_exclude.is_empty());
+        // assert!(state.ipset_all.is_empty());
         assert!(state.diagnostics_output.is_empty());
     }
 
     #[test]
     fn test_app_state_clear_logs() {
         let mut state = AppState::new();
+        
+        // Clear any existing logs from initialization
+        let initial_len = state.logs.len();
+        
         state.logs.push("test log 1".to_string());
         state.logs.push("test log 2".to_string());
         
-        assert_eq!(state.logs.len(), 2);
+        assert_eq!(state.logs.len(), initial_len + 2);
         
         state.clear_logs();
         assert!(state.logs.is_empty());
@@ -52,5 +56,32 @@ mod tests {
         // Should have some output (either results or errors)
         assert!(!state.diagnostics_output.is_empty());
         assert!(state.logs.iter().any(|log| log.contains("Running diagnostics")));
+    }
+
+    #[test]
+    fn test_app_state_registry_methods() {
+        let mut state = AppState::new();
+        
+        // These methods should not panic even if registry access fails
+        state.read_current_strategy();
+        
+        // write_current_strategy requires an active strategy
+        // It should return Err if no strategy is set
+        let result = state.write_current_strategy();
+        // Result depends on whether a strategy was read from registry
+        // Just ensure it doesn't panic
+    }
+
+    #[test]
+    fn test_app_state_filter_toggle_with_restart() {
+        let mut state = AppState::new();
+        
+        // These methods should not panic even if service is not installed
+        state.toggle_game_filter_with_restart();
+        state.toggle_ipset_filter_with_restart();
+        
+        // Should have log entries about filter changes
+        assert!(state.logs.iter().any(|log| log.contains("Game filter")));
+        assert!(state.logs.iter().any(|log| log.contains("IPSet filter")));
     }
 }

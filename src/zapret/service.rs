@@ -97,6 +97,68 @@ impl ServiceAdapter {
             )))
         }
     }
+
+    /// Read current strategy from Windows registry
+    /// Queries HKLM\System\CurrentControlSet\Services\zapret for strategy value
+    pub fn read_strategy_from_registry(service_name: &str) -> Result<Option<String>, ServiceError> {
+        let registry_path = format!(r"HKLM\System\CurrentControlSet\Services\{}", service_name);
+        
+        let output = Command::new("reg")
+            .args(&["query", &registry_path, "/v", "zapret-discord-youtube"])
+            .output()
+            .map_err(|e| ServiceError::Sc(e))?;
+
+        if output.status.success() {
+            let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+            
+            // Parse the output to extract the strategy value
+            // Format: "    zapret-discord-youtube    REG_SZ    <strategy>"
+            for line in stdout.lines() {
+                if line.contains("zapret-discord-youtube") {
+                    if let Some(value) = line.split_whitespace().last() {
+                        return Ok(Some(value.to_string()));
+                    }
+                }
+            }
+            
+            Ok(None)
+        } else {
+            // Registry key doesn't exist or no value
+            Ok(None)
+        }
+    }
+
+    /// Write strategy to Windows registry
+    /// Sets HKLM\System\CurrentControlSet\Services\zapret\zapret-discord-youtube
+    pub fn write_strategy_to_registry(service_name: &str, strategy: &str) -> Result<(), ServiceError> {
+        let registry_path = format!(r"HKLM\System\CurrentControlSet\Services\{}", service_name);
+        
+        let output = Command::new("reg")
+            .args(&["add", &registry_path, "/v", "zapret-discord-youtube", "/t", "REG_SZ", "/d", strategy, "/f"])
+            .output()
+            .map_err(|e| ServiceError::Sc(e))?;
+
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(ServiceError::Sc(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                String::from_utf8_lossy(&output.stderr).to_string(),
+            )))
+        }
+    }
+
+    /// Restart service (stop + start)
+    pub fn restart_service(service_name: &str) -> Result<(), ServiceError> {
+        // Stop the service (ignore errors if already stopped)
+        let _ = Self::stop_service(service_name);
+        
+        // Wait a bit for the service to stop
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        
+        // Start the service
+        Self::start_service(service_name)
+    }
 }
 
 /// Service status from sc query

@@ -193,6 +193,85 @@ impl AppState {
                 self.service_running = false;
             }
         }
+        
+        // Also read current strategy from registry
+        self.read_current_strategy();
+    }
+
+    /// Read current strategy from Windows registry
+    pub fn read_current_strategy(&mut self) {
+        match ServiceAdapter::read_strategy_from_registry("zapret") {
+            Ok(Some(strategy)) => {
+                self.logs.push(format!("Read strategy from registry: {}", strategy));
+                self.active_strategy = Some(strategy);
+            }
+            Ok(None) => {
+                // No strategy in registry, keep current
+            }
+            Err(e) => {
+                self.logs.push(format!("Failed to read strategy from registry: {}", e));
+            }
+        }
+    }
+
+    /// Write current strategy to Windows registry
+    pub fn write_current_strategy(&mut self) -> Result<(), String> {
+        if let Some(ref strategy) = self.active_strategy {
+            match ServiceAdapter::write_strategy_to_registry("zapret", strategy) {
+                Ok(_) => {
+                    self.logs.push(format!("Strategy '{}' written to registry", strategy));
+                    Ok(())
+                }
+                Err(e) => {
+                    self.logs.push(format!("Failed to write strategy to registry: {}", e));
+                    Err(e.to_string())
+                }
+            }
+        } else {
+            Err("No active strategy to write".to_string())
+        }
+    }
+
+    /// Apply filter changes by restarting the service
+    pub fn apply_filter_changes(&mut self) {
+        if !self.service_installed {
+            self.logs.push("Cannot apply filter changes: service not installed".to_string());
+            return;
+        }
+
+        self.logs.push("Applying filter changes...".to_string());
+        
+        // Write current strategy to registry before restart
+        if let Err(e) = self.write_current_strategy() {
+            self.logs.push(format!("Warning: {}", e));
+        }
+
+        // Restart the service
+        match ServiceAdapter::restart_service("zapret") {
+            Ok(_) => {
+                self.logs.push("Service restarted successfully".to_string());
+                self.check_service_status();
+            }
+            Err(e) => {
+                self.logs.push(format!("Failed to restart service: {}", e));
+            }
+        }
+    }
+
+    /// Toggle game filter and apply changes
+    pub fn toggle_game_filter_with_restart(&mut self) {
+        self.toggle_game_filter();
+        if self.service_running {
+            self.apply_filter_changes();
+        }
+    }
+
+    /// Toggle IPSet filter and apply changes
+    pub fn toggle_ipset_filter_with_restart(&mut self) {
+        self.toggle_ipset_filter();
+        if self.service_running {
+            self.apply_filter_changes();
+        }
     }
 
     /// Install zapret as a Windows service

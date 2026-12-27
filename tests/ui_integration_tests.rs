@@ -88,11 +88,14 @@ mod tests {
     fn test_logs_methods_exist() {
         let mut state = AppState::new();
         
+        // Note: initial state may have log entries from initialization
+        let initial_len = state.logs.len();
+        
         // Add some logs
         state.logs.push("Test log 1".to_string());
         state.logs.push("Test log 2".to_string());
         
-        assert_eq!(state.logs.len(), 2);
+        assert_eq!(state.logs.len(), initial_len + 2);
         
         // Clear logs
         state.clear_logs();

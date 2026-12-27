@@ -37,6 +37,14 @@ warning: unused import: `std::path::PathBuf`
   |
   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
 
+warning: unused variable: `base`
+  --> src\ui\views.rs:12:16
+   |
+12 | fn hover_color(base: Color) -> Color {
+   |                ^^^^ help: if this is intentional, prefix it with an underscore: `_base`
+   |
+   = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
 warning: variable does not need to be mutable
    --> src\config\lists.rs:324:17
     |
@@ -47,33 +55,59 @@ warning: variable does not need to be mutable
     |
     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
 
-warning: `zapret-gui` (lib) generated 1 warning (run `cargo fix --lib -p zapret-gui` to apply 1 suggestion)
-warning: `zapret-gui` (lib test) generated 2 warnings (1 duplicate) (run `cargo fix --lib -p zapret-gui --tests` to apply 1 suggestion)
+warning: `zapret-gui` (lib) generated 2 warnings (run `cargo fix --lib -p zapret-gui` to apply 2 suggestions)
+warning: `zapret-gui` (lib test) generated 3 warnings (2 duplicates) (run `cargo fix --lib -p zapret-gui --tests` to apply 1 suggestion)
+warning: unused variable: `result`
+  --> tests\app_tests.rs:70:13
+   |
+70 |         let result = state.write_current_strategy();
+   |             ^^^^^^ help: if this is intentional, prefix it with an underscore: `_result`
+   |
+   = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
 warning: unused import: `components::StrategyButton`
- --> src\ui\mod.rs:6:9
+ --> src\ui\mod.rs:7:9
   |
-6 | pub use components::StrategyButton;
+7 | pub use components::StrategyButton;
   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 warning: unused import: `logs_view::LogsView`
- --> src\ui\mod.rs:7:9
+ --> src\ui\mod.rs:8:9
   |
-7 | pub use logs_view::LogsView;
+8 | pub use logs_view::LogsView;
   |         ^^^^^^^^^^^^^^^^^^^
 
 warning: unused import: `main_view::MainView`
- --> src\ui\mod.rs:8:9
+ --> src\ui\mod.rs:9:9
   |
-8 | pub use main_view::MainView;
+9 | pub use main_view::MainView;
   |         ^^^^^^^^^^^^^^^^^^^
 
 warning: unused import: `settings_view::SettingsView`
- --> src\ui\mod.rs:9:9
-  |
-9 | pub use settings_view::SettingsView;
-  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  --> src\ui\mod.rs:10:9
+   |
+10 | pub use settings_view::SettingsView;
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-warning: associated items `with_cache_ttl`, `read_list_fresh`, `append_to_list`, `list_files`, `clear_cache`, and `cache_stats` are never used
+warning: unused imports: `build_diagnostics_section`, `build_logs_section`, `build_service_section`, `build_settings_section`, `build_sidebar`, `build_strategies_section`, and `build_titlebar`
+  --> src\ui\mod.rs:12:5
+   |
+12 |     build_diagnostics_section,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+13 |     build_logs_section,
+   |     ^^^^^^^^^^^^^^^^^^
+14 |     build_service_section,
+   |     ^^^^^^^^^^^^^^^^^^^^^
+15 |     build_settings_section,
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+16 |     build_sidebar,
+   |     ^^^^^^^^^^^^^
+17 |     build_strategies_section,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+18 |     build_titlebar,
+   |     ^^^^^^^^^^^^^^
+
+warning: associated items `with_cache_ttl`, `read_list_fresh`, `append_to_list`, and `list_files` are never used
    --> src\config\lists.rs:37:12
     |
  27 | impl UserLists {
@@ -90,12 +124,6 @@ warning: associated items `with_cache_ttl`, `read_list_fresh`, `append_to_list`,
 ...
 125 |     pub fn list_files(&self) -> Result<Vec<String>, ConfigError> {
     |            ^^^^^^^^^^
-...
-251 |     pub fn clear_cache(&mut self) {
-    |            ^^^^^^^^^^^
-...
-256 |     pub fn cache_stats(&self) -> (usize, u64) {
-    |            ^^^^^^^^^^^
     |
     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
 
@@ -109,15 +137,6 @@ warning: field `timestamp` is never read
    |         ^^^^^^^^^
    |
    = note: `CheckResult` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
-
-warning: method `all_passed` is never used
-  --> src\diagnostics.rs:80:12
-   |
-26 | impl DiagnosticsReport {
-   | ---------------------- method in this implementation
-...
-80 |     pub fn all_passed(&self) -> bool {
-   |            ^^^^^^^^^^
 
 warning: associated function `run_service_diagnostics` is never used
    --> src\diagnostics.rs:112:12
@@ -274,7 +293,7 @@ warning: unused import: `std::path::PathBuf`
   |
   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
 
-warning: associated items `with_cache_ttl`, `read_list_fresh`, `append_to_list`, and `list_files` are never used
+warning: associated items `with_cache_ttl`, `read_list_fresh`, `append_to_list`, `list_files`, `clear_cache`, and `cache_stats` are never used
    --> src\config\lists.rs:37:12
     |
  27 | impl UserLists {
@@ -291,22 +310,38 @@ warning: associated items `with_cache_ttl`, `read_list_fresh`, `append_to_list`,
 ...
 125 |     pub fn list_files(&self) -> Result<Vec<String>, ConfigError> {
     |            ^^^^^^^^^^
+...
+251 |     pub fn clear_cache(&mut self) {
+    |            ^^^^^^^^^^^
+...
+256 |     pub fn cache_stats(&self) -> (usize, u64) {
+    |            ^^^^^^^^^^^
     |
     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
 
-warning: `zapret-gui` (bin "zapret-gui") generated 23 warnings (1 duplicate) (run `cargo fix --bin "zapret-gui" -p zapret-gui` to apply 4 suggestions)
+warning: method `all_passed` is never used
+  --> src\diagnostics.rs:80:12
+   |
+26 | impl DiagnosticsReport {
+   | ---------------------- method in this implementation
+...
+80 |     pub fn all_passed(&self) -> bool {
+   |            ^^^^^^^^^^
+
+warning: `zapret-gui` (test "app_tests") generated 1 warning (run `cargo fix --test "app_tests" -p zapret-gui` to apply 1 suggestion)
+warning: `zapret-gui` (bin "zapret-gui" test) generated 25 warnings (3 duplicates) (run `cargo fix --bin "zapret-gui" -p zapret-gui --tests` to apply 5 suggestions)
 warning: `zapret-gui` (test "ui_integration_tests") generated 1 warning (run `cargo fix --test "ui_integration_tests" -p zapret-gui` to apply 1 suggestion)
-warning: `zapret-gui` (bin "zapret-gui" test) generated 23 warnings (22 duplicates)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.34s
+warning: `zapret-gui` (bin "zapret-gui") generated 25 warnings (23 duplicates)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.35s
      Running unittests src\lib.rs (target\debug\build\zapret-gui/32f2b8df183dec31\out\zapret_gui-32f2b8df183dec31.exe)
 
 running 8 tests
-test diagnostics::tests::test_detailed_report ... ok
-test diagnostics::tests::test_diagnostics_report ... ok
 test diagnostics::tests::test_diagnostics_report_all_passed ... ok
-test config::lists::tests::test_validate_ip ... ok
-test config::lists::tests::test_validate_list ... ok
+test diagnostics::tests::test_diagnostics_report ... ok
+test diagnostics::tests::test_detailed_report ... ok
 test config::lists::tests::test_validate_domain ... ok
+test config::lists::tests::test_validate_list ... ok
+test config::lists::tests::test_validate_ip ... ok
 test config::lists::tests::test_write_validation ... ok
 test config::lists::tests::test_cache ... ok
 
@@ -315,12 +350,12 @@ test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
      Running unittests src\main.rs (target\debug\build\zapret-gui/07f4989b5e2afe2d\out\zapret_gui-07f4989b5e2afe2d.exe)
 
 running 8 tests
-test diagnostics::tests::test_diagnostics_report_all_passed ... ok
-test diagnostics::tests::test_detailed_report ... ok
 test diagnostics::tests::test_diagnostics_report ... ok
-test config::lists::tests::test_validate_list ... ok
-test config::lists::tests::test_validate_domain ... ok
+test diagnostics::tests::test_detailed_report ... ok
+test diagnostics::tests::test_diagnostics_report_all_passed ... ok
 test config::lists::tests::test_validate_ip ... ok
+test config::lists::tests::test_validate_domain ... ok
+test config::lists::tests::test_validate_list ... ok
 test config::lists::tests::test_write_validation ... ok
 test config::lists::tests::test_cache ... ok
 
@@ -328,45 +363,71 @@ test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
      Running tests\app_tests.rs (target\debug\build\zapret-gui/aaa7ed128b5322fe\out\app_tests-aaa7ed128b5322fe.exe)
 
-running 4 tests
-test tests::test_app_state_new ... ok
-test tests::test_app_state_stop_strategy_no_process ... ok
+running 6 tests
 test tests::test_app_state_clear_logs ... ok
+test tests::test_app_state_stop_strategy_no_process ... ok
+test tests::test_app_state_new ... ok
+test tests::test_app_state_registry_methods ... ok
 test tests::test_app_state_diagnostics_empty_output ... ok
+test tests::test_app_state_filter_toggle_with_restart ... ok
 
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.08s
 
      Running tests\config_tests.rs (target\debug\build\zapret-gui/169f45fa52c1fd05\out\config_tests-169f45fa52c1fd05.exe)
 
 running 6 tests
 test tests::test_user_lists_nonexistent_file ... ok
 test tests::test_user_lists_validation ... ok
-test tests::test_user_lists_cache ... ok
 test tests::test_user_lists_read_write ... ok
-test tests::test_user_lists_append ... ok
 test tests::test_user_lists_list_files ... ok
+test tests::test_user_lists_cache ... ok
+test tests::test_user_lists_append ... ok
 
-test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
 
      Running tests\diagnostics_tests.rs (target\debug\build\zapret-gui/6df7f589bc49fc22\out\diagnostics_tests-6df7f589bc49fc22.exe)
 
 running 3 tests
-test tests::test_diagnostics_flush_dns ... FAILED
-test tests::test_diagnostics_reset_winsock ... ok
+test tests::test_diagnostics_flush_dns ... ok
 test tests::test_diagnostics_reset_ip ... ok
+test tests::test_diagnostics_reset_winsock ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests\strategy_tests.rs (target\debug\build\zapret-gui/e424be47cc931839\out\strategy_tests-e424be47cc931839.exe)
+
+running 3 tests
+test tests::test_strategy_available ... ok
+test tests::test_strategy_by_name ... ok
+test tests::test_strategy_has_args ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\ui_integration_tests.rs (target\debug\build\zapret-gui/0a889eddf432423b\out\ui_integration_tests-0a889eddf432423b.exe)
+
+running 7 tests
+test tests::test_lists_are_loaded_from_zapret_directory ... ok
+test tests::test_section_navigation ... ok
+test tests::test_logs_methods_exist ... FAILED
+test tests::test_strategy_methods_exist ... ok
+test tests::test_reload_lists_method_exists ... ok
+test tests::test_service_status_methods_exist ... ok
+test tests::test_diagnostics_method_exists ... ok
 
 failures:
 
----- tests::test_diagnostics_flush_dns stdout ----
+---- tests::test_logs_methods_exist stdout ----
 
-thread 'tests::test_diagnostics_flush_dns' (11368) panicked at tests\diagnostics_tests.rs:9:9:
-assertion failed: result.is_ok()
+thread 'tests::test_logs_methods_exist' (2308) panicked at tests\ui_integration_tests.rs:95:9:
+assertion `left == right` failed
+  left: 3
+ right: 2
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
 
 failures:
-    tests::test_diagnostics_flush_dns
+    tests::test_logs_methods_exist
 
-test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
 
-error: test failed, to rerun pass `--test diagnostics_tests`
+error: test failed, to rerun pass `--test ui_integration_tests`

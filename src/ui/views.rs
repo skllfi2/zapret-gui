@@ -228,10 +228,34 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
                     .color(t.text))
         );
 
+    let read_registry_btn = el()
+        .key("read-registry")
+        .size(200.0, 44.0)
+        .radius(8.0)
+        .fill(t.control_off)
+        .motion(motion::SNAP)
+        .on_press(|s: &mut AppState| {
+            s.read_current_strategy();
+        })
+        .child(
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(text("📖").font(type_::BODY).color(t.text))
+                .child(text("Прочитать из реестра")
+                    .font(type_::BODY)
+                    .color(t.text))
+        );
+
     let strategy_section = SettingsSection::new("strategies", "Стратегии обхода")
         .row(
             SettingsRow::new("current-strategy", "Активная стратегия")
                 .description(s.active_strategy.as_deref().unwrap_or("Не выбрана"))
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("registry-strategy", "Стратегия в реестре")
+                .description("Читается из HKLM\\System\\CurrentControlSet\\Services\\zapret")
                 .build(p),
         );
 
@@ -245,7 +269,12 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
                 .child(start_alt_btn)
                 .child(start_fake_btn)
         )
-        .child(stop_strategy_btn)
+        .child(
+            row()
+                .gap(12.0)
+                .child(stop_strategy_btn)
+                .child(read_registry_btn)
+        )
 }
 
 /// Build the settings section view
@@ -268,13 +297,13 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
             )
     };
 
-    // P0: Filter toggles
+    // P0: Filter toggles (with auto-restart if service is running)
     let game_filter_btn = make_btn(
         "toggle-game-filter",
         "🎮",
         if s.game_filter_enabled { "Game Filter: ВКЛ" } else { "Game Filter: ВЫКЛ" },
         s.game_filter_enabled,
-        |s: &mut AppState| s.toggle_game_filter(),
+        |s: &mut AppState| s.toggle_game_filter_with_restart(),
     );
 
     let ipset_filter_btn = make_btn(
@@ -282,7 +311,7 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
         "📡",
         if s.ipset_filter_enabled { "IPSet Filter: ВКЛ" } else { "IPSet Filter: ВЫКЛ" },
         s.ipset_filter_enabled,
-        |s: &mut AppState| s.toggle_ipset_filter(),
+        |s: &mut AppState| s.toggle_ipset_filter_with_restart(),
     );
 
     // P0: List editing
