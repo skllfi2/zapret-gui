@@ -5,7 +5,7 @@ mod ui;
 mod zapret;
 
 use app::AppState;
-use rune::{AppSpec, Cx, El, col, el, text};
+use rune::{AppSpec, Cx, El, col, el, row, text};
 use rune::tok::{self, type_};
 use anomaly_rune_ui::{Paint, DensityProfile, page, SettingsSection, SettingsRow};
 
@@ -22,6 +22,39 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let dark = Some(true); // TODO: make configurable
     let p = Paint::from_cx(cx, dark, DensityProfile::Utility);
     let t = tok::theme(dark.unwrap_or(false));
+
+    // Custom titlebar
+    let titlebar = row()
+        .window_drag()
+        .key("titlebar")
+        .w_full()
+        .h(40.0)
+        .fill(t.card)
+        .px(12.0)
+        .center_y()
+        .child(
+            text("Zapret GUI")
+                .font(type_::TITLE)
+                .color(t.text)
+                .grow(1.0)
+        )
+        .child(
+            el()
+                .key("close-btn")
+                .size(30.0, 30.0)
+                .radius(4.0)
+                .fill(t.control_off)
+                .on_press(|_: &mut AppState| {
+                    // TODO: implement window close
+                    // For now, just log
+                    eprintln!("Close button pressed");
+                })
+                .child(
+                    text("✕")
+                        .font(type_::BODY)
+                        .color(t.text)
+                )
+        );
 
     // Service control buttons
     let install_btn = el()
@@ -334,9 +367,13 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     col()
         .w_full()
         .h_full()
-        .gap(20.0)
         .fill(t.bg)
-        .child(service_section.build(p))
+        .child(titlebar)
+        .child(
+            col()
+                .gap(20.0)
+                .px(20.0)
+                .child(service_section.build(p))
         .child(
             col()
                 .gap(10.0)
@@ -396,4 +433,5 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .child(logs_section.build(p))
         .child(logs_display)
         .child(clear_logs_btn)
+        )
 }
