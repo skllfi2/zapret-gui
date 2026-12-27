@@ -3,7 +3,7 @@
 //! This module provides tray icon functionality using Windows API.
 //! Note: Full implementation requires proper Windows API integration.
 
-/// Tray icon manager (placeholder implementation)
+/// Tray icon manager (simplified implementation)
 pub struct TrayIcon {
     running: bool,
 }
@@ -11,8 +11,12 @@ pub struct TrayIcon {
 impl TrayIcon {
     /// Create a new tray icon
     pub fn new() -> Result<Self, String> {
-        // Placeholder implementation
-        // Full Windows API tray icon implementation would go here
+        // Simplified implementation for now
+        // Full Windows API tray icon implementation would require:
+        // - RegisterClassExW with WNDCLASSEXW
+        // - CreateWindowExW for message-only window
+        // - Shell_NotifyIconW with NOTIFYICONDATAW
+        // - Proper message handling
         Ok(Self {
             running: false,
         })
@@ -20,24 +24,25 @@ impl TrayIcon {
 
     /// Show the tray icon
     pub fn show(&mut self) -> Result<(), String> {
-        // Placeholder implementation
+        // Placeholder - would call Shell_NotifyIconW(NIM_ADD, ...)
         self.running = true;
         Ok(())
     }
 
     /// Hide the tray icon
     pub fn hide(&mut self) {
+        // Placeholder - would call Shell_NotifyIconW(NIM_DELETE, ...)
         self.running = false;
     }
 
     /// Update the tray icon tooltip
     pub fn update_tooltip(&mut self, _text: &str) {
-        // Placeholder implementation
+        // Placeholder - would call Shell_NotifyIconW(NIM_MODIFY, ...)
     }
 
     /// Process tray messages (call this periodically)
     pub fn process_messages(&mut self) -> bool {
-        // Placeholder implementation
+        // Placeholder - would process Windows messages
         self.running
     }
 
