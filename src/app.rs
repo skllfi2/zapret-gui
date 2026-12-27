@@ -121,46 +121,11 @@ impl AppState {
     pub fn run_diagnostics(&mut self) {
         self.logs.push("Running diagnostics...".to_string());
         
-        let mut output = String::new();
+        // Use the new aggregated report API
+        let report = Diagnostics::run_full_diagnostics();
         
-        // Reset winsock
-        match Diagnostics::reset_winsock() {
-            Ok(result) => {
-                output.push_str("=== netsh winsock reset ===\n");
-                output.push_str(&result);
-                output.push_str("\n\n");
-            }
-            Err(e) => {
-                output.push_str(&format!("Error running netsh winsock reset: {}\n\n", e));
-            }
-        }
-        
-        // Reset IP
-        match Diagnostics::reset_ip() {
-            Ok(result) => {
-                output.push_str("=== netsh int ip reset ===\n");
-                output.push_str(&result);
-                output.push_str("\n\n");
-            }
-            Err(e) => {
-                output.push_str(&format!("Error running netsh int ip reset: {}\n\n", e));
-            }
-        }
-        
-        // Flush DNS
-        match Diagnostics::flush_dns() {
-            Ok(result) => {
-                output.push_str("=== ipconfig /flushdns ===\n");
-                output.push_str(&result);
-                output.push_str("\n\n");
-            }
-            Err(e) => {
-                output.push_str(&format!("Error running ipconfig /flushdns: {}\n\n", e));
-            }
-        }
-        
-        self.diagnostics_output = output;
-        self.logs.push("Diagnostics completed".to_string());
+        self.diagnostics_output = report.detailed_report();
+        self.logs.push(report.summary());
     }
 
     /// Check if running with admin privileges

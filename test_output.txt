@@ -49,15 +49,6 @@ warning: variable does not need to be mutable
 
 warning: `zapret-gui` (lib) generated 1 warning (run `cargo fix --lib -p zapret-gui` to apply 1 suggestion)
 warning: `zapret-gui` (lib test) generated 2 warnings (1 duplicate) (run `cargo fix --lib -p zapret-gui --tests` to apply 1 suggestion)
-warning: unused import: `std::path::PathBuf`
- --> tests\ui_integration_tests.rs:5:9
-  |
-5 |     use std::path::PathBuf;
-  |         ^^^^^^^^^^^^^^^^^^
-  |
-  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
-
-   Compiling zapret-gui v0.1.0 (F:\Development\Dev\mydev\ZYD)
 warning: unused import: `components::StrategyButton`
  --> src\ui\mod.rs:6:9
   |
@@ -82,7 +73,7 @@ warning: unused import: `settings_view::SettingsView`
 9 | pub use settings_view::SettingsView;
   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-warning: associated items `with_cache_ttl`, `read_list_fresh`, `append_to_list`, and `list_files` are never used
+warning: associated items `with_cache_ttl`, `read_list_fresh`, `append_to_list`, `list_files`, `clear_cache`, and `cache_stats` are never used
    --> src\config\lists.rs:37:12
     |
  27 | impl UserLists {
@@ -99,17 +90,43 @@ warning: associated items `with_cache_ttl`, `read_list_fresh`, `append_to_list`,
 ...
 125 |     pub fn list_files(&self) -> Result<Vec<String>, ConfigError> {
     |            ^^^^^^^^^^
+...
+251 |     pub fn clear_cache(&mut self) {
+    |            ^^^^^^^^^^^
+...
+256 |     pub fn cache_stats(&self) -> (usize, u64) {
+    |            ^^^^^^^^^^^
     |
     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
 
-warning: associated function `run_service_diagnostics` is never used
-  --> src\diagnostics.rs:23:12
+warning: field `timestamp` is never read
+  --> src\diagnostics.rs:11:9
    |
- 6 | impl Diagnostics {
-   | ---------------- associated function in this implementation
+ 6 | pub struct CheckResult {
+   |            ----------- field in this struct
 ...
-23 |     pub fn run_service_diagnostics(bin_path: &str) -> Result<String, DiagnosticsError> {
-   |            ^^^^^^^^^^^^^^^^^^^^^^^
+11 |     pub timestamp: u64,
+   |         ^^^^^^^^^
+   |
+   = note: `CheckResult` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: method `all_passed` is never used
+  --> src\diagnostics.rs:80:12
+   |
+26 | impl DiagnosticsReport {
+   | ---------------------- method in this implementation
+...
+80 |     pub fn all_passed(&self) -> bool {
+   |            ^^^^^^^^^^
+
+warning: associated function `run_service_diagnostics` is never used
+   --> src\diagnostics.rs:112:12
+    |
+ 95 | impl Diagnostics {
+    | ---------------- associated function in this implementation
+...
+112 |     pub fn run_service_diagnostics(bin_path: &str) -> Result<String, DiagnosticsError> {
+    |            ^^^^^^^^^^^^^^^^^^^^^^^
 
 warning: struct `StrategyButton` is never constructed
  --> src\ui\components.rs:2:12
@@ -249,7 +266,15 @@ warning: associated functions `available` and `by_name` are never used
 32 |     pub fn by_name(name: &str) -> Option<Strategy> {
    |            ^^^^^^^
 
-warning: associated items `with_cache_ttl`, `read_list_fresh`, `append_to_list`, `list_files`, `clear_cache`, and `cache_stats` are never used
+warning: unused import: `std::path::PathBuf`
+ --> tests\ui_integration_tests.rs:5:9
+  |
+5 |     use std::path::PathBuf;
+  |         ^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: associated items `with_cache_ttl`, `read_list_fresh`, `append_to_list`, and `list_files` are never used
    --> src\config\lists.rs:37:12
     |
  27 | impl UserLists {
@@ -266,126 +291,82 @@ warning: associated items `with_cache_ttl`, `read_list_fresh`, `append_to_list`,
 ...
 125 |     pub fn list_files(&self) -> Result<Vec<String>, ConfigError> {
     |            ^^^^^^^^^^
-...
-251 |     pub fn clear_cache(&mut self) {
-    |            ^^^^^^^^^^^
-...
-256 |     pub fn cache_stats(&self) -> (usize, u64) {
-    |            ^^^^^^^^^^^
     |
     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
 
+warning: `zapret-gui` (bin "zapret-gui") generated 23 warnings (1 duplicate) (run `cargo fix --bin "zapret-gui" -p zapret-gui` to apply 4 suggestions)
 warning: `zapret-gui` (test "ui_integration_tests") generated 1 warning (run `cargo fix --test "ui_integration_tests" -p zapret-gui` to apply 1 suggestion)
-warning: `zapret-gui` (bin "zapret-gui" test) generated 22 warnings (2 duplicates) (run `cargo fix --bin "zapret-gui" -p zapret-gui --tests` to apply 4 suggestions)
-warning: `zapret-gui` (bin "zapret-gui") generated 21 warnings (20 duplicates)
-warning: unused import: `std::fs`
- --> tests\config_tests.rs:3:9
-  |
-3 |     use std::fs;
-  |         ^^^^^^^
-  |
-  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+warning: `zapret-gui` (bin "zapret-gui" test) generated 23 warnings (22 duplicates)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.34s
+     Running unittests src\lib.rs (target\debug\build\zapret-gui/32f2b8df183dec31\out\zapret_gui-32f2b8df183dec31.exe)
 
-warning: unused import: `std::path::PathBuf`
- --> tests\config_tests.rs:4:9
-  |
-4 |     use std::path::PathBuf;
-  |         ^^^^^^^^^^^^^^^^^^
+running 8 tests
+test diagnostics::tests::test_detailed_report ... ok
+test diagnostics::tests::test_diagnostics_report ... ok
+test diagnostics::tests::test_diagnostics_report_all_passed ... ok
+test config::lists::tests::test_validate_ip ... ok
+test config::lists::tests::test_validate_list ... ok
+test config::lists::tests::test_validate_domain ... ok
+test config::lists::tests::test_write_validation ... ok
+test config::lists::tests::test_cache ... ok
 
-error[E0596]: cannot borrow `lists` as mutable, as it is not declared as mutable
-  --> tests\config_tests.rs:11:13
-   |
-11 |         let lists = UserLists::new(temp_dir.path().to_path_buf());
-   |             ^^^^^ not mutable
-...
-15 |         lists.write_list("test-list", content).unwrap();
-   |         ----- cannot borrow as mutable
-...
-18 |         let read_content = lists.read_list("test-list").unwrap();
-   |                            ----- cannot borrow as mutable
-   |
-help: consider changing this to be mutable
-   |
-11 |         let mut lists = UserLists::new(temp_dir.path().to_path_buf());
-   |             +++
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-error[E0596]: cannot borrow `lists` as mutable, as it is not declared as mutable
-  --> tests\config_tests.rs:25:13
-   |
-25 |         let lists = UserLists::new(temp_dir.path().to_path_buf());
-   |             ^^^^^ not mutable
-...
-28 |         lists.append_to_list("test-append", "first.com").unwrap();
-   |         ----- cannot borrow as mutable
-29 |         lists.append_to_list("test-append", "second.com").unwrap();
-   |         ----- cannot borrow as mutable
-30 |
-31 |         let content = lists.read_list("test-append").unwrap();
-   |                       ----- cannot borrow as mutable
-   |
-help: consider changing this to be mutable
-   |
-25 |         let mut lists = UserLists::new(temp_dir.path().to_path_buf());
-   |             +++
+     Running unittests src\main.rs (target\debug\build\zapret-gui/07f4989b5e2afe2d\out\zapret_gui-07f4989b5e2afe2d.exe)
 
-error[E0596]: cannot borrow `lists` as mutable, as it is not declared as mutable
-  --> tests\config_tests.rs:39:13
-   |
-39 |         let lists = UserLists::new(temp_dir.path().to_path_buf());
-   |             ^^^^^ not mutable
-...
-42 |         lists.write_list("list1", "test1").unwrap();
-   |         ----- cannot borrow as mutable
-43 |         lists.write_list("list2", "test2").unwrap();
-   |         ----- cannot borrow as mutable
-   |
-help: consider changing this to be mutable
-   |
-39 |         let mut lists = UserLists::new(temp_dir.path().to_path_buf());
-   |             +++
+running 8 tests
+test diagnostics::tests::test_diagnostics_report_all_passed ... ok
+test diagnostics::tests::test_detailed_report ... ok
+test diagnostics::tests::test_diagnostics_report ... ok
+test config::lists::tests::test_validate_list ... ok
+test config::lists::tests::test_validate_domain ... ok
+test config::lists::tests::test_validate_ip ... ok
+test config::lists::tests::test_write_validation ... ok
+test config::lists::tests::test_cache ... ok
 
-error[E0596]: cannot borrow `lists` as mutable, as it is not declared as mutable
-  --> tests\config_tests.rs:56:22
-   |
-56 |         let result = lists.read_list("nonexistent");
-   |                      ^^^^^ cannot borrow as mutable
-   |
-help: consider changing this to be mutable
-   |
-53 |         let mut lists = UserLists::new(temp_dir.path().to_path_buf());
-   |             +++
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-For more information about this error, try `rustc --explain E0596`.
-warning: `zapret-gui` (test "config_tests") generated 2 warnings
-warning: zapret-gui@0.1.0: Copied ACTIVE_DISCORD_UDP.bin
-warning: zapret-gui@0.1.0: Copied ACTIVE_GAME_UDP.bin
-warning: zapret-gui@0.1.0: Copied cygwin1.dll
-warning: zapret-gui@0.1.0: Copied quic_initial_4pda_to.bin
-warning: zapret-gui@0.1.0: Copied quic_initial_5ka_ru.bin
-warning: zapret-gui@0.1.0: Copied quic_initial_lemana_pro.bin
-warning: zapret-gui@0.1.0: Copied quic_initial_rutube_ru.bin
-warning: zapret-gui@0.1.0: Copied quic_initial_steamcommunity_com.bin
-warning: zapret-gui@0.1.0: Copied quic_initial_steamstatic_com.bin
-warning: zapret-gui@0.1.0: Copied quic_initial_steam_chat_com.bin
-warning: zapret-gui@0.1.0: Copied quic_initial_tencent_com.bin
-warning: zapret-gui@0.1.0: Copied quic_initial_www_google_com.bin
-warning: zapret-gui@0.1.0: Copied quic_initial_www_google_com_2.bin
-warning: zapret-gui@0.1.0: Copied quic_initial_www_google_com_3.bin
-warning: zapret-gui@0.1.0: Copied stun.bin
-warning: zapret-gui@0.1.0: Copied stun2.bin
-warning: zapret-gui@0.1.0: Copied tls_clienthello_4pda_to.bin
-warning: zapret-gui@0.1.0: Copied tls_clienthello_5ka_ru.bin
-warning: zapret-gui@0.1.0: Copied tls_clienthello_awswaf_com.bin
-warning: zapret-gui@0.1.0: Copied tls_clienthello_max_ru.bin
-warning: zapret-gui@0.1.0: Copied tls_clienthello_sochi_park.bin
-warning: zapret-gui@0.1.0: Copied tls_clienthello_steamstatic_com.bin
-warning: zapret-gui@0.1.0: Copied tls_clienthello_steam_chat_com.bin
-warning: zapret-gui@0.1.0: Copied tls_clienthello_teamspeak_com.bin
-warning: zapret-gui@0.1.0: Copied tls_clienthello_www_google_com.bin
-warning: zapret-gui@0.1.0: Copied tls_clienthello_www_google_com_2.bin
-warning: zapret-gui@0.1.0: Copied tls_clienthello_www_google_com_3.bin
-warning: zapret-gui@0.1.0: Copied tls_clienthello_www_sferum_ru.bin
-warning: zapret-gui@0.1.0: Copied WinDivert.dll
-warning: zapret-gui@0.1.0: Copied WinDivert64.sys
-warning: zapret-gui@0.1.0: Copied winws2.exe
-error: could not compile `zapret-gui` (test "config_tests") due to 4 previous errors; 2 warnings emitted
+     Running tests\app_tests.rs (target\debug\build\zapret-gui/aaa7ed128b5322fe\out\app_tests-aaa7ed128b5322fe.exe)
+
+running 4 tests
+test tests::test_app_state_new ... ok
+test tests::test_app_state_stop_strategy_no_process ... ok
+test tests::test_app_state_clear_logs ... ok
+test tests::test_app_state_diagnostics_empty_output ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests\config_tests.rs (target\debug\build\zapret-gui/169f45fa52c1fd05\out\config_tests-169f45fa52c1fd05.exe)
+
+running 6 tests
+test tests::test_user_lists_nonexistent_file ... ok
+test tests::test_user_lists_validation ... ok
+test tests::test_user_lists_cache ... ok
+test tests::test_user_lists_read_write ... ok
+test tests::test_user_lists_append ... ok
+test tests::test_user_lists_list_files ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\diagnostics_tests.rs (target\debug\build\zapret-gui/6df7f589bc49fc22\out\diagnostics_tests-6df7f589bc49fc22.exe)
+
+running 3 tests
+test tests::test_diagnostics_flush_dns ... FAILED
+test tests::test_diagnostics_reset_winsock ... ok
+test tests::test_diagnostics_reset_ip ... ok
+
+failures:
+
+---- tests::test_diagnostics_flush_dns stdout ----
+
+thread 'tests::test_diagnostics_flush_dns' (11368) panicked at tests\diagnostics_tests.rs:9:9:
+assertion failed: result.is_ok()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    tests::test_diagnostics_flush_dns
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+error: test failed, to rerun pass `--test diagnostics_tests`
