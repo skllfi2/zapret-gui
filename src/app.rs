@@ -550,6 +550,39 @@ impl AppState {
         self.log("Statuses refreshed");
     }
 
+    /// Check for updates on startup if auto-update is enabled
+    pub fn check_updates_on_startup(&mut self) {
+        if self.auto_update_enabled {
+            self.log("Auto-update enabled, checking for updates...");
+            self.check_updates();
+        }
+    }
+
+    /// Get a summary of the current status
+    pub fn status_summary(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        
+        if self.service_installed {
+            parts.push(if self.service_running { "Служба: запущена".to_string() } else { "Служба: остановлена".to_string() });
+        } else {
+            parts.push("Служба: не установлена".to_string());
+        }
+        
+        if let Some(ref strategy) = self.active_strategy {
+            parts.push(format!("Стратегия: {}", strategy));
+        }
+        
+        if self.game_filter_enabled {
+            parts.push("Game Filter: ВКЛ".to_string());
+        }
+        
+        if self.ipset_filter_enabled {
+            parts.push("IPSet Filter: ВКЛ".to_string());
+        }
+        
+        parts.join(" | ")
+    }
+
     // ==================== P0: Filters ====================
 
     /// Toggle game filter (UDP/TCP ports > 1023)
