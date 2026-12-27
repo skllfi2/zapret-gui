@@ -1,5 +1,13 @@
 use std::process::Command;
 
+/// CREATE_NO_WINDOW flag for suppressing console windows on Windows
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+/// Import CommandExt trait for creation_flags method on Windows
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
 /// Adapter for managing Windows services (sc create/delete/query)
 pub struct ServiceAdapter;
 
@@ -9,7 +17,12 @@ impl ServiceAdapter {
         // Build binPath with arguments: "path\to\winws2.exe" args
         let bin_path_with_args = format!("\"{}\" {}", bin_path, args);
         
-        let output = Command::new("sc.exe")
+        let mut cmd = Command::new("sc.exe");
+        
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        
+        let output = cmd
             .args(&[
                 "create",
                 service_name,
@@ -33,7 +46,12 @@ impl ServiceAdapter {
 
     /// Remove zapret service
     pub fn remove_service(service_name: &str) -> Result<(), ServiceError> {
-        let output = Command::new("sc.exe")
+        let mut cmd = Command::new("sc.exe");
+        
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        
+        let output = cmd
             .args(&["delete", service_name])
             .output()
             .map_err(|e| ServiceError::Sc(e))?;
@@ -50,7 +68,12 @@ impl ServiceAdapter {
 
     /// Check if service exists and its status
     pub fn query_service(service_name: &str) -> Result<ServiceStatus, ServiceError> {
-        let output = Command::new("sc.exe")
+        let mut cmd = Command::new("sc.exe");
+        
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        
+        let output = cmd
             .args(&["query", service_name])
             .output()
             .map_err(|e| ServiceError::Sc(e))?;
@@ -66,7 +89,12 @@ impl ServiceAdapter {
 
     /// Start service
     pub fn start_service(service_name: &str) -> Result<(), ServiceError> {
-        let output = Command::new("sc.exe")
+        let mut cmd = Command::new("sc.exe");
+        
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        
+        let output = cmd
             .args(&["start", service_name])
             .output()
             .map_err(|e| ServiceError::Sc(e))?;
@@ -83,7 +111,12 @@ impl ServiceAdapter {
 
     /// Stop service
     pub fn stop_service(service_name: &str) -> Result<(), ServiceError> {
-        let output = Command::new("sc.exe")
+        let mut cmd = Command::new("sc.exe");
+        
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        
+        let output = cmd
             .args(&["stop", service_name])
             .output()
             .map_err(|e| ServiceError::Sc(e))?;
@@ -103,7 +136,12 @@ impl ServiceAdapter {
     pub fn read_strategy_from_registry(service_name: &str) -> Result<Option<String>, ServiceError> {
         let registry_path = format!(r"HKLM\System\CurrentControlSet\Services\{}", service_name);
         
-        let output = Command::new("reg")
+        let mut cmd = Command::new("reg");
+        
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        
+        let output = cmd
             .args(&["query", &registry_path, "/v", "zapret-discord-youtube"])
             .output()
             .map_err(|e| ServiceError::Sc(e))?;
@@ -133,7 +171,12 @@ impl ServiceAdapter {
     pub fn write_strategy_to_registry(service_name: &str, strategy: &str) -> Result<(), ServiceError> {
         let registry_path = format!(r"HKLM\System\CurrentControlSet\Services\{}", service_name);
         
-        let output = Command::new("reg")
+        let mut cmd = Command::new("reg");
+        
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        
+        let output = cmd
             .args(&["add", &registry_path, "/v", "zapret-discord-youtube", "/t", "REG_SZ", "/d", strategy, "/f"])
             .output()
             .map_err(|e| ServiceError::Sc(e))?;

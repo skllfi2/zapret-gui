@@ -1,6 +1,14 @@
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// CREATE_NO_WINDOW flag for suppressing console windows on Windows
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+/// Import CommandExt trait for creation_flags method on Windows
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
 /// Result of a single diagnostic check
 #[derive(Debug, Clone)]
 pub struct CheckResult {
@@ -110,7 +118,12 @@ impl Diagnostics {
 
     /// Run service.bat diagnostics
     pub fn run_service_diagnostics(bin_path: &str) -> Result<String, DiagnosticsError> {
-        let output = Command::new("cmd.exe")
+        let mut cmd = Command::new("cmd.exe");
+        
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        
+        let output = cmd
             .args(&["/C", bin_path, "Run Diagnostics"])
             .output()
             .map_err(|e| DiagnosticsError::Spawn(e))?;
@@ -187,7 +200,12 @@ impl Diagnostics {
     }
 
     fn run_command(args: &[&str]) -> Result<String, DiagnosticsError> {
-        let output = Command::new(args[0])
+        let mut cmd = Command::new(args[0]);
+        
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        
+        let output = cmd
             .args(&args[1..])
             .output()
             .map_err(|e| DiagnosticsError::Spawn(e))?;

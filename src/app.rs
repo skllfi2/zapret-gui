@@ -6,6 +6,14 @@ use crate::zapret::{ProcessAdapter, ServiceAdapter};
 use crate::config::{UserLists, UserSettings};
 use crate::diagnostics::Diagnostics;
 
+/// CREATE_NO_WINDOW flag for suppressing console windows on Windows
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+/// Import CommandExt trait for creation_flags method on Windows
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
 /// Application sections for navigation
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Section {
@@ -843,7 +851,12 @@ impl AppState {
 
         match test_script {
             Some(script) if script.exists() => {
-                match std::process::Command::new("powershell")
+                let mut cmd = std::process::Command::new("powershell");
+                
+                #[cfg(windows)]
+                cmd.creation_flags(CREATE_NO_WINDOW);
+                
+                match cmd
                     .args(&["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
                     .arg(&script)
                     .output()
