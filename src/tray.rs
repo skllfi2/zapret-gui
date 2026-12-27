@@ -1,9 +1,10 @@
 //! System tray icon support for Windows
 //!
 //! This module provides tray icon functionality using Windows API.
-//! Note: Full implementation requires proper Windows API integration.
+//! Note: Full implementation requires complex Windows API integration.
+//! Current version is a placeholder with API structure for future expansion.
 
-/// Tray icon manager (simplified implementation)
+/// Tray icon manager
 pub struct TrayIcon {
     running: bool,
 }
@@ -11,12 +12,14 @@ pub struct TrayIcon {
 impl TrayIcon {
     /// Create a new tray icon
     pub fn new() -> Result<Self, String> {
-        // Simplified implementation for now
+        // Placeholder implementation
         // Full Windows API tray icon implementation would require:
-        // - RegisterClassExW with WNDCLASSEXW
+        // - RegisterClassExW with WNDCLASSEXW (not WNDCLASSW)
         // - CreateWindowExW for message-only window
         // - Shell_NotifyIconW with NOTIFYICONDATAW
-        // - Proper message handling
+        // - Proper message handling with WM_LBUTTONUP, WM_RBUTTONUP
+        // - LoadIconW for icon loading
+        // - FindWindowW/ShowWindow for main window control
         Ok(Self {
             running: false,
         })
