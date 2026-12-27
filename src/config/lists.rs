@@ -3,6 +3,7 @@ use std::io::Write;
 use std::path::PathBuf;
 
 /// Adapter for reading/writing zapret config lists
+#[derive(Debug)]
 pub struct UserLists {
     base_path: PathBuf,
 }

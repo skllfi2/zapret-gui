@@ -1,5 +1,7 @@
 use std::process::Child;
+use std::path::PathBuf;
 use crate::zapret::{ProcessAdapter, ServiceAdapter};
+use crate::config::UserLists;
 
 /// Main application state
 #[derive(Debug, Default)]
@@ -10,11 +12,66 @@ pub struct AppState {
     pub is_admin: bool,
     pub process: Option<Child>,
     pub logs: Vec<String>,
+    pub lists: Option<UserLists>,
+    pub list_general: String,
+    pub list_exclude: String,
+    pub ipset_all: String,
 }
 
 impl AppState {
     pub fn new() -> Self {
-        Self::default()
+        let mut state = Self::default();
+        
+        // Initialize UserLists with zapret/lists path
+        if let Ok(exe_path) = std::env::current_exe() {
+            if let Some(parent) = exe_path.parent() {
+                let lists_path = parent.join("lists");
+                if lists_path.exists() {
+                    state.lists = Some(UserLists::new(lists_path));
+                    state.reload_lists();
+                }
+            }
+        }
+        
+        state
+    }
+    
+    /// Reload lists from disk
+    pub fn reload_lists(&mut self) {
+        if let Some(lists) = &self.lists {
+            match lists.read_list("list-general") {
+                Ok(content) => self.list_general = content,
+                Err(e) => self.logs.push(format!("Failed to read list-general: {}", e)),
+            }
+            
+            match lists.read_list("list-exclude") {
+                Ok(content) => self.list_exclude = content,
+                Err(e) => self.logs.push(format!("Failed to read list-exclude: {}", e)),
+            }
+            
+            match lists.read_list("ipset-all") {
+                Ok(content) => self.ipset_all = content,
+                Err(e) => self.logs.push(format!("Failed to read ipset-all: {}", e)),
+            }
+        }
+    }
+    
+    /// Save a list to disk
+    pub fn save_list(&mut self, name: &str, content: &str) -> Result<(), String> {
+        if let Some(lists) = &self.lists {
+            match lists.write_list(name, content) {
+                Ok(_) => {
+                    self.logs.push(format!("List '{}' saved successfully", name));
+                    Ok(())
+                }
+                Err(e) => {
+                    self.logs.push(format!("Failed to save list '{}': {}", name, e));
+                    Err(e.to_string())
+                }
+            }
+        } else {
+            Err("UserLists not initialized".to_string())
+        }
     }
 
     /// Check if running with admin privileges

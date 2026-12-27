@@ -227,6 +227,75 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .build(p),
         );
 
+    // Settings section - user lists
+    let reload_lists_btn = el()
+        .key("reload-lists")
+        .size(150.0, 40.0)
+        .radius(6.0)
+        .fill(tok::accent(0, dark.unwrap_or(false)))
+        .on_press(|s: &mut AppState| {
+            s.reload_lists();
+        })
+        .child(
+            text("Перечитать списки")
+                .font(type_::BODY)
+                .color(t.text)
+        );
+
+    let settings_section = SettingsSection::new("settings", "Настройки списков")
+        .row(
+            SettingsRow::new("list-general-info", "list-general.txt")
+                .description(format!("Строк: {}", s.list_general.lines().count()))
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("list-exclude-info", "list-exclude.txt")
+                .description(format!("Строк: {}", s.list_exclude.lines().count()))
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("ipset-all-info", "ipset-all.txt")
+                .description(format!("Строк: {}", s.ipset_all.lines().count()))
+                .build(p),
+        );
+
+    // List display areas
+    let list_general_display = col()
+        .key("list-general-display")
+        .w_full()
+        .h(200.0)
+        .fill(t.bg)
+        .radius(6.0)
+        .child(
+            text(&s.list_general)
+                .font(type_::BODY)
+                .color(t.text)
+        );
+
+    let list_exclude_display = col()
+        .key("list-exclude-display")
+        .w_full()
+        .h(200.0)
+        .fill(t.bg)
+        .radius(6.0)
+        .child(
+            text(&s.list_exclude)
+                .font(type_::BODY)
+                .color(t.text)
+        );
+
+    let ipset_all_display = col()
+        .key("ipset-all-display")
+        .w_full()
+        .h(200.0)
+        .fill(t.bg)
+        .radius(6.0)
+        .child(
+            text(&s.ipset_all)
+                .font(type_::BODY)
+                .color(t.text)
+        );
+
     // Build the complete UI with buttons
     col()
         .w_full()
@@ -262,6 +331,30 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                         .child(start_fake_btn)
                 )
                 .child(stop_strategy_btn)
+        )
+        .child(settings_section.build(p))
+        .child(reload_lists_btn)
+        .child(
+            col()
+                .gap(10.0)
+                .child(
+                    col()
+                        .gap(5.0)
+                        .child(text("list-general.txt").font(type_::BODY).color(t.text))
+                        .child(list_general_display)
+                )
+                .child(
+                    col()
+                        .gap(5.0)
+                        .child(text("list-exclude.txt").font(type_::BODY).color(t.text))
+                        .child(list_exclude_display)
+                )
+                .child(
+                    col()
+                        .gap(5.0)
+                        .child(text("ipset-all.txt").font(type_::BODY).color(t.text))
+                        .child(ipset_all_display)
+                )
         )
         .child(logs_section.build(p))
         .child(logs_display)
