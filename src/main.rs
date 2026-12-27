@@ -200,17 +200,30 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .build(p),
         );
 
-    // Logs section
+    // Logs section - enhanced display
     let logs_text = if s.logs.is_empty() {
         "Логи пусты".to_string()
     } else {
         s.logs.join("\n")
     };
 
+    // Create a scrollable logs display using col with fixed height
+    let logs_display = col()
+        .key("logs-display")
+        .w_full()
+        .h(400.0)
+        .fill(t.bg)
+        .radius(6.0)
+        .child(
+            text(&logs_text)
+                .font(type_::BODY)
+                .color(t.text)
+        );
+
     let logs_section = SettingsSection::new("logs", "Логи")
         .row(
-            SettingsRow::new("logs-output", "Вывод")
-                .description(&logs_text)
+            SettingsRow::new("logs-info", "Информация")
+                .description(format!("Записей в логах: {}", s.logs.len()))
                 .build(p),
         );
 
@@ -251,5 +264,6 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .child(stop_strategy_btn)
         )
         .child(logs_section.build(p))
+        .child(logs_display)
         .child(clear_logs_btn)
 }
