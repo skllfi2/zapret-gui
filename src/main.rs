@@ -10,6 +10,15 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Application name
 pub const APP_NAME: &str = "Zapret GUI";
 
+/// Global shortcut handler (Ctrl+Alt+T): toggle light/dark theme.
+/// Must be a plain `fn` (no captures) per `App::global_shortcut` signature.
+fn global_toggle_theme(s: &mut AppState, tx: &mut Tx) {
+    let next = !s.dark.unwrap_or(true);
+    s.dark = Some(next);
+    tx.set_color_scheme(if next { ColorScheme::Dark } else { ColorScheme::Light });
+    tx.instant();
+}
+
 fn main() {
     env_logger::init();
 
@@ -82,6 +91,7 @@ fn main() {
 
     let app = App::new(spec)
         .color_scheme(ColorScheme::Dark)
+        .global_shortcut("ctrl+alt+t", global_toggle_theme)
         .window_options(WindowOptions::default().borderless(true));
 
     app.run();
