@@ -8,12 +8,20 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
+/// Result of a command execution with captured output
+#[derive(Debug, Clone)]
+pub struct CommandOutput {
+    pub stdout: String,
+    pub stderr: String,
+    pub success: bool,
+}
+
 /// Adapter for managing Windows services (sc create/delete/query)
 pub struct ServiceAdapter;
 
 impl ServiceAdapter {
     /// Install zapret as a Windows service
-    pub fn install_service(service_name: &str, bin_path: &str, args: &str) -> Result<(), ServiceError> {
+    pub fn install_service(service_name: &str, bin_path: &str, args: &str) -> Result<CommandOutput, ServiceError> {
         // Build binPath with arguments: "path\to\winws2.exe" args
         let bin_path_with_args = format!("\"{}\" {}", bin_path, args);
         
@@ -34,18 +42,24 @@ impl ServiceAdapter {
             .output()
             .map_err(|e| ServiceError::Sc(e))?;
 
-        if output.status.success() {
-            Ok(())
+        let result = CommandOutput {
+            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+            success: output.status.success(),
+        };
+
+        if result.success {
+            Ok(result)
         } else {
             Err(ServiceError::Sc(std::io::Error::new(
                 std::io::ErrorKind::Other,
-                String::from_utf8_lossy(&output.stderr).to_string(),
+                result.stderr.clone(),
             )))
         }
     }
 
     /// Remove zapret service
-    pub fn remove_service(service_name: &str) -> Result<(), ServiceError> {
+    pub fn remove_service(service_name: &str) -> Result<CommandOutput, ServiceError> {
         let mut cmd = Command::new("sc.exe");
         
         #[cfg(windows)]
@@ -56,12 +70,18 @@ impl ServiceAdapter {
             .output()
             .map_err(|e| ServiceError::Sc(e))?;
 
-        if output.status.success() {
-            Ok(())
+        let result = CommandOutput {
+            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+            success: output.status.success(),
+        };
+
+        if result.success {
+            Ok(result)
         } else {
             Err(ServiceError::Sc(std::io::Error::new(
                 std::io::ErrorKind::Other,
-                String::from_utf8_lossy(&output.stderr).to_string(),
+                result.stderr.clone(),
             )))
         }
     }
@@ -88,7 +108,7 @@ impl ServiceAdapter {
     }
 
     /// Start service
-    pub fn start_service(service_name: &str) -> Result<(), ServiceError> {
+    pub fn start_service(service_name: &str) -> Result<CommandOutput, ServiceError> {
         let mut cmd = Command::new("sc.exe");
         
         #[cfg(windows)]
@@ -99,18 +119,24 @@ impl ServiceAdapter {
             .output()
             .map_err(|e| ServiceError::Sc(e))?;
 
-        if output.status.success() {
-            Ok(())
+        let result = CommandOutput {
+            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+            success: output.status.success(),
+        };
+
+        if result.success {
+            Ok(result)
         } else {
             Err(ServiceError::Sc(std::io::Error::new(
                 std::io::ErrorKind::Other,
-                String::from_utf8_lossy(&output.stderr).to_string(),
+                result.stderr.clone(),
             )))
         }
     }
 
     /// Stop service
-    pub fn stop_service(service_name: &str) -> Result<(), ServiceError> {
+    pub fn stop_service(service_name: &str) -> Result<CommandOutput, ServiceError> {
         let mut cmd = Command::new("sc.exe");
         
         #[cfg(windows)]
@@ -121,12 +147,18 @@ impl ServiceAdapter {
             .output()
             .map_err(|e| ServiceError::Sc(e))?;
 
-        if output.status.success() {
-            Ok(())
+        let result = CommandOutput {
+            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+            success: output.status.success(),
+        };
+
+        if result.success {
+            Ok(result)
         } else {
             Err(ServiceError::Sc(std::io::Error::new(
                 std::io::ErrorKind::Other,
-                String::from_utf8_lossy(&output.stderr).to_string(),
+                result.stderr.clone(),
             )))
         }
     }
@@ -192,7 +224,7 @@ impl ServiceAdapter {
     }
 
     /// Restart service (stop + start)
-    pub fn restart_service(service_name: &str) -> Result<(), ServiceError> {
+    pub fn restart_service(service_name: &str) -> Result<CommandOutput, ServiceError> {
         // Stop the service (ignore errors if already stopped)
         let _ = Self::stop_service(service_name);
         

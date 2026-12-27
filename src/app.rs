@@ -377,7 +377,14 @@ impl AppState {
         let args = "--strategy=general";
         
         match ServiceAdapter::install_service("zapret", &bin_path_str, args) {
-            Ok(_) => {
+            Ok(output) => {
+                self.log("Installing service 'zapret'...");
+                if !output.stdout.is_empty() {
+                    self.log(format!("stdout: {}", output.stdout));
+                }
+                if !output.stderr.is_empty() {
+                    self.log(format!("stderr: {}", output.stderr));
+                }
                 self.log("Service 'zapret' installed successfully");
                 self.check_service_status();
                 Ok(())
@@ -402,7 +409,14 @@ impl AppState {
         self.pending_remove_confirmation = false;
         
         match ServiceAdapter::remove_service("zapret") {
-            Ok(_) => {
+            Ok(output) => {
+                self.log("Removing service 'zapret'...");
+                if !output.stdout.is_empty() {
+                    self.log(format!("stdout: {}", output.stdout));
+                }
+                if !output.stderr.is_empty() {
+                    self.log(format!("stderr: {}", output.stderr));
+                }
                 self.log("Service 'zapret' removed successfully");
                 self.check_service_status();
                 Ok(())
@@ -423,7 +437,14 @@ impl AppState {
     /// Start the zapret service
     pub fn start_service(&mut self) -> Result<(), String> {
         match ServiceAdapter::start_service("zapret") {
-            Ok(_) => {
+            Ok(output) => {
+                self.log("Starting service 'zapret'...");
+                if !output.stdout.is_empty() {
+                    self.log(format!("stdout: {}", output.stdout));
+                }
+                if !output.stderr.is_empty() {
+                    self.log(format!("stderr: {}", output.stderr));
+                }
                 self.log("Service 'zapret' started");
                 self.check_service_status();
                 Ok(())
@@ -438,7 +459,14 @@ impl AppState {
     /// Stop the zapret service
     pub fn stop_service(&mut self) -> Result<(), String> {
         match ServiceAdapter::stop_service("zapret") {
-            Ok(_) => {
+            Ok(output) => {
+                self.log("Stopping service 'zapret'...");
+                if !output.stdout.is_empty() {
+                    self.log(format!("stdout: {}", output.stdout));
+                }
+                if !output.stderr.is_empty() {
+                    self.log(format!("stderr: {}", output.stderr));
+                }
                 self.log("Service 'zapret' stopped");
                 self.check_service_status();
                 Ok(())
