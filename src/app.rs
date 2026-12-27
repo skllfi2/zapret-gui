@@ -67,6 +67,11 @@ pub struct AppState {
     pub settings: UserSettings,
     // Confirmation for destructive actions
     pub pending_remove_confirmation: bool,
+    // Loading state for async operations
+    pub loading: bool,
+    pub loading_message: String,
+    // Error state for user-facing errors
+    pub last_error: Option<String>,
 }
 
 impl AppState {
@@ -365,14 +370,28 @@ impl AppState {
 
     /// Install zapret as a Windows service
     pub fn install_service(&mut self) -> Result<(), String> {
+        self.set_loading(true, "Установка службы...");
+        self.clear_error();
+        
         let bin_path = std::env::current_exe()
-            .map_err(|e| format!("Failed to get exe path: {}", e))?
+            .map_err(|e| {
+                self.set_loading(false, "");
+                self.set_error(format!("Не удалось получить путь к exe: {}", e));
+                format!("Failed to get exe path: {}", e)
+            })?
             .parent()
             .map(|p| p.join("bin").join("winws2.exe"))
-            .ok_or("Failed to construct bin path")?;
+            .ok_or_else(|| {
+                self.set_loading(false, "");
+                self.set_error("Не удалось constructing путь к bin");
+                "Failed to construct bin path"
+            })?;
 
         if !bin_path.exists() {
-            return Err(format!("winws2.exe not found at {:?}", bin_path));
+            self.set_loading(false, "");
+            let msg = format!("winws2.exe не найден: {:?}", bin_path);
+            self.set_error(&msg);
+            return Err(msg);
         }
 
         let bin_path_str = bin_path.to_string_lossy().to_string();
@@ -391,11 +410,16 @@ impl AppState {
                 }
                 self.log("Service 'zapret' installed successfully");
                 self.check_service_status();
+                self.set_loading(false, "");
+                self.set_error("Служба установлена успешно");
                 Ok(())
             }
             Err(e) => {
+                self.set_loading(false, "");
+                let msg = format!("Ошибка установки службы: {}", e);
+                self.set_error(&msg);
                 self.log(format!("Failed to install service: {}", e));
-                Err(e.to_string())
+                Err(msg)
             }
         }
     }
@@ -596,6 +620,24 @@ impl AppState {
             self.log("Auto-update enabled, checking for updates...");
             self.check_updates();
         }
+    }
+
+    /// Set loading state
+    pub fn set_loading(&mut self, loading: bool, message: impl Into<String>) {
+        self.loading = loading;
+        self.loading_message = if loading { message.into() } else { String::new() };
+    }
+
+    /// Set error message
+    pub fn set_error(&mut self, error: impl Into<String>) {
+        let msg = error.into();
+        self.last_error = Some(msg.clone());
+        self.log(format!("ERROR: {}", msg));
+    }
+
+    /// Clear error
+    pub fn clear_error(&mut self) {
+        self.last_error = None;
     }
 
     /// Check if it's time to auto-update (called periodically)

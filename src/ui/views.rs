@@ -14,6 +14,59 @@ fn hover_color(base: Color) -> Color {
     Color::WHITE.alpha(0.08)
 }
 
+/// Build loading indicator if loading is active
+fn build_loading_indicator(s: &AppState, t: rune::tok::Theme) -> El {
+    if !s.loading {
+        return el().key("no-loading");
+    }
+    
+    row()
+        .key("loading-indicator")
+        .w_full()
+        .h(40.0)
+        .fill(t.card)
+        .radius(8.0)
+        .px(16.0)
+        .center_y()
+        .gap(12.0)
+        .child(
+            text("⏳")
+                .font(type_::BODY)
+                .color(t.text)
+        )
+        .child(
+            text(&s.loading_message)
+                .font(type_::BODY)
+                .color(t.text_secondary)
+        )
+}
+
+/// Build error message if error is present
+fn build_error_message(s: &AppState, t: rune::tok::Theme) -> El {
+    match &s.last_error {
+        None => el().key("no-error"),
+        Some(err) => row()
+            .key("error-message")
+            .w_full()
+            .h(40.0)
+            .fill(t.control_off)
+            .radius(8.0)
+            .px(16.0)
+            .center_y()
+            .gap(12.0)
+            .child(
+                text("❌")
+                    .font(type_::BODY)
+                    .color(t.text)
+            )
+            .child(
+                text(err)
+                    .font(type_::BODY)
+                    .color(t.text)
+            ),
+    }
+}
+
 /// Build the service section view
 pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
     let install_btn = el()
@@ -135,6 +188,8 @@ pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El 
 
     col()
         .gap(16.0)
+        .child(build_loading_indicator(s, t))
+        .child(build_error_message(s, t))
         .child(service_section.build(p))
         .child(
             row()
