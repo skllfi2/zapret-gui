@@ -198,10 +198,12 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
         .fill(tok::accent(0, true))
         .motion(motion::SNAP)
         .help("Запустить стратегию general (базовая)")
-        .on_press(|s: &mut AppState| {
-            if let Err(e) = s.start_strategy("general") {
-                eprintln!("Error starting strategy: {}", e);
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            match s.start_strategy("general") {
+                Ok(_) => { s.toasts.push(Toast::success("Стратегия general запущена"), tx); }
+                Err(e) => { s.toasts.push(Toast::danger("Ошибка запуска general").description(e), tx); }
             }
+            tx.instant();
         })
         .child(
             row()
@@ -220,10 +222,12 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
         .fill(tok::accent(0, true))
         .motion(motion::SNAP)
         .help("Запустить альтернативную стратегию ALT")
-        .on_press(|s: &mut AppState| {
-            if let Err(e) = s.start_strategy("ALT") {
-                eprintln!("Error starting strategy: {}", e);
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            match s.start_strategy("ALT") {
+                Ok(_) => { s.toasts.push(Toast::success("Стратегия ALT запущена"), tx); }
+                Err(e) => { s.toasts.push(Toast::danger("Ошибка запуска ALT").description(e), tx); }
             }
+            tx.instant();
         })
         .child(
             row()
@@ -242,10 +246,12 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
         .fill(tok::accent(0, true))
         .motion(motion::SNAP)
         .help("Запустить стратегию FAKE (обход DPI)")
-        .on_press(|s: &mut AppState| {
-            if let Err(e) = s.start_strategy("FAKE") {
-                eprintln!("Error starting strategy: {}", e);
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            match s.start_strategy("FAKE") {
+                Ok(_) => { s.toasts.push(Toast::success("Стратегия FAKE запущена"), tx); }
+                Err(e) => { s.toasts.push(Toast::danger("Ошибка запуска FAKE").description(e), tx); }
             }
+            tx.instant();
         })
         .child(
             row()
@@ -263,10 +269,12 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
         .radius(8.0)
         .fill(t.control_off)
         .motion(motion::SNAP)
-        .on_press(|s: &mut AppState| {
-            if let Err(e) = s.stop_strategy() {
-                eprintln!("Error stopping strategy: {}", e);
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            match s.stop_strategy() {
+                Ok(_) => { s.toasts.push(Toast::success("Стратегия остановлена"), tx); }
+                Err(e) => { s.toasts.push(Toast::danger("Ошибка остановки стратегии").description(e), tx); }
             }
+            tx.instant();
         })
         .child(
             row()
@@ -284,8 +292,11 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
         .radius(8.0)
         .fill(t.control_off)
         .motion(motion::SNAP)
-        .on_press(|s: &mut AppState| {
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
             s.read_current_strategy();
+            let msg = s.active_strategy.clone().unwrap_or_else(|| "не выбрана".to_string());
+            s.toasts.push(Toast::new(format!("Стратегия из реестра: {}", msg)).tone(Tone::Accent), tx);
+            tx.instant();
         })
         .child(
             row()
@@ -625,8 +636,10 @@ pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme) ->
         .radius(8.0)
         .fill(tok::accent(0, true))
         .motion(motion::SNAP)
-        .on_press(|s: &mut AppState| {
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
             s.run_diagnostics();
+            s.toasts.push(Toast::new("Диагностика завершена").tone(Tone::Accent), tx);
+            tx.instant();
         })
         .child(
             row()
