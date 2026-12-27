@@ -296,6 +296,40 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .color(t.text)
         );
 
+    // Diagnostics section
+    let run_diagnostics_btn = el()
+        .key("run-diagnostics")
+        .size(200.0, 40.0)
+        .radius(6.0)
+        .fill(tok::accent(0, dark.unwrap_or(false)))
+        .on_press(|s: &mut AppState| {
+            s.run_diagnostics();
+        })
+        .child(
+            text("Запустить диагностику")
+                .font(type_::BODY)
+                .color(t.text)
+        );
+
+    let diagnostics_display = col()
+        .key("diagnostics-display")
+        .w_full()
+        .h(300.0)
+        .fill(t.bg)
+        .radius(6.0)
+        .child(
+            text(&s.diagnostics_output)
+                .font(type_::BODY)
+                .color(t.text)
+        );
+
+    let diagnostics_section = SettingsSection::new("diagnostics", "Диагностика")
+        .row(
+            SettingsRow::new("diagnostics-info", "Системные проверки")
+                .description("netsh winsock reset, netsh int ip reset, ipconfig /flushdns")
+                .build(p),
+        );
+
     // Build the complete UI with buttons
     col()
         .w_full()
@@ -356,6 +390,9 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                         .child(ipset_all_display)
                 )
         )
+        .child(diagnostics_section.build(p))
+        .child(run_diagnostics_btn)
+        .child(diagnostics_display)
         .child(logs_section.build(p))
         .child(logs_display)
         .child(clear_logs_btn)
