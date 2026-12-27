@@ -5,8 +5,8 @@ mod ui;
 mod zapret;
 
 use app::AppState;
-use rune::{AppSpec, App, Cx, El, col, row, WindowOptions};
-use rune::tok;
+use rune::{AppSpec, App, Cx, El, col, row, text, WindowOptions};
+use rune::tok::{self, type_};
 use anomaly_rune_ui::{Paint, DensityProfile};
 use ui::views;
 
@@ -49,7 +49,21 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         app::Section::Logs => views::build_logs_section(s, p, t),
     };
 
-    // Main layout: titlebar + (sidebar + content)
+    // Status bar at the bottom
+    let status_bar = row()
+        .key("status-bar")
+        .w_full()
+        .h(24.0)
+        .fill(t.card)
+        .px(16.0)
+        .center_y()
+        .child(
+            text(s.status_summary())
+                .font(type_::BODY)
+                .color(t.text_secondary)
+        );
+
+    // Main layout: titlebar + (sidebar + content) + status bar
     col()
         .w_full()
         .h_full()
@@ -68,4 +82,5 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                         .child(content)
                 )
         )
+        .child(status_bar)
 }
