@@ -558,6 +558,34 @@ impl AppState {
         }
     }
 
+    /// Check if it's time to auto-update (called periodically)
+    /// Returns true if an update check was performed
+    pub fn check_auto_update_timer(&mut self) -> bool {
+        if !self.auto_update_enabled {
+            return false;
+        }
+
+        // Simple timer: check every 60 seconds
+        // In a real app, you'd use a proper timer with SystemTime
+        static LAST_CHECK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        
+        let last_check = LAST_CHECK.load(std::sync::atomic::Ordering::Relaxed);
+        
+        if now.saturating_sub(last_check) >= 60 {
+            LAST_CHECK.store(now, std::sync::atomic::Ordering::Relaxed);
+            self.log("Auto-update timer: checking for updates...");
+            self.check_updates();
+            return true;
+        }
+        
+        false
+    }
+
     /// Get a summary of the current status
     pub fn status_summary(&self) -> String {
         let mut parts: Vec<String> = Vec::new();

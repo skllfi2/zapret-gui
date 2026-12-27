@@ -1,6 +1,7 @@
 mod app;
 mod config;
 mod diagnostics;
+mod tray;
 mod ui;
 mod zapret;
 
@@ -9,6 +10,7 @@ use rune::{AppSpec, App, Cx, El, col, row, text, WindowOptions};
 use rune::tok::{self, type_};
 use anomaly_rune_ui::{Paint, DensityProfile};
 use ui::views;
+use tray::TrayIcon;
 
 /// Application version
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -17,6 +19,14 @@ pub const APP_NAME: &str = "Zapret GUI";
 
 fn main() {
     env_logger::init();
+
+    // Initialize tray icon
+    let mut tray = TrayIcon::new().ok();
+    if let Some(ref mut t) = tray {
+        if let Err(e) = t.show() {
+            eprintln!("Failed to show tray icon: {}", e);
+        }
+    }
 
     // Create app with borderless window option
     let spec = AppSpec::<AppState> {
@@ -27,6 +37,11 @@ fn main() {
         .window_options(WindowOptions::default().borderless(true));
     
     app.run();
+    
+    // Cleanup tray icon on exit
+    if let Some(mut t) = tray {
+        t.hide();
+    }
 }
 
 fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
