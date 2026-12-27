@@ -5,7 +5,8 @@ mod ui;
 mod zapret;
 
 use app::AppState;
-use rune::{AppSpec, Cx, El};
+use rune::{AppSpec, Cx, El, col, el, text};
+use rune::tok::{self, type_};
 use anomaly_rune_ui::{Paint, DensityProfile, page, SettingsSection, SettingsRow};
 
 fn main() {
@@ -20,6 +21,72 @@ fn main() {
 fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let dark = Some(true); // TODO: make configurable
     let p = Paint::from_cx(cx, dark, DensityProfile::Utility);
+    let t = tok::theme(dark.unwrap_or(false));
+
+    // Service control buttons
+    let install_btn = el()
+        .key("install-service")
+        .size(150.0, 40.0)
+        .radius(6.0)
+        .fill(if s.service_installed { t.control_off } else { tok::accent(0, dark.unwrap_or(false)) })
+        .on_press(|s: &mut AppState| {
+            if let Err(e) = s.install_service() {
+                eprintln!("Error installing service: {}", e);
+            }
+        })
+        .child(
+            text(if s.service_installed { "Переустановить" } else { "Установить службу" })
+                .font(type_::BODY)
+                .color(t.text)
+        );
+
+    let remove_btn = el()
+        .key("remove-service")
+        .size(150.0, 40.0)
+        .radius(6.0)
+        .fill(t.control_off)
+        .on_press(|s: &mut AppState| {
+            if let Err(e) = s.remove_service() {
+                eprintln!("Error removing service: {}", e);
+            }
+        })
+        .child(
+            text("Удалить службу")
+                .font(type_::BODY)
+                .color(t.text)
+        );
+
+    let start_service_btn = el()
+        .key("start-service")
+        .size(150.0, 40.0)
+        .radius(6.0)
+        .fill(if s.service_running { t.control_off } else { tok::accent(0, dark.unwrap_or(false)) })
+        .on_press(|s: &mut AppState| {
+            if let Err(e) = s.start_service() {
+                eprintln!("Error starting service: {}", e);
+            }
+        })
+        .child(
+            text(if s.service_running { "Запущена" } else { "Запустить службу" })
+                .font(type_::BODY)
+                .color(t.text)
+        );
+
+    let stop_service_btn = el()
+        .key("stop-service")
+        .size(150.0, 40.0)
+        .radius(6.0)
+        .fill(if s.service_running { tok::accent(0, dark.unwrap_or(false)) } else { t.control_off })
+        .on_press(|s: &mut AppState| {
+            if let Err(e) = s.stop_service() {
+                eprintln!("Error stopping service: {}", e);
+            }
+        })
+        .child(
+            text(if s.service_running { "Остановить службу" } else { "Остановлена" })
+                .font(type_::BODY)
+                .color(t.text)
+        );
 
     // Service status section
     let service_section = SettingsSection::new("service", "Служба")
@@ -34,9 +101,6 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 } else {
                     "Не установлена"
                 })
-                .switch(s.service_running, |s: &mut AppState, on| {
-                    s.service_running = on;
-                })
                 .build(p),
         )
         .row(
@@ -49,26 +113,90 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .build(p),
         );
 
+    // Strategy control buttons
+    let start_general_btn = el()
+        .key("start-general")
+        .size(150.0, 40.0)
+        .radius(6.0)
+        .fill(tok::accent(0, dark.unwrap_or(false)))
+        .on_press(|s: &mut AppState| {
+            if let Err(e) = s.start_strategy("general") {
+                eprintln!("Error starting strategy: {}", e);
+            }
+        })
+        .child(
+            text("Запустить: general")
+                .font(type_::BODY)
+                .color(t.text)
+        );
+
+    let start_alt_btn = el()
+        .key("start-alt")
+        .size(150.0, 40.0)
+        .radius(6.0)
+        .fill(tok::accent(0, dark.unwrap_or(false)))
+        .on_press(|s: &mut AppState| {
+            if let Err(e) = s.start_strategy("ALT") {
+                eprintln!("Error starting strategy: {}", e);
+            }
+        })
+        .child(
+            text("Запустить: ALT")
+                .font(type_::BODY)
+                .color(t.text)
+        );
+
+    let start_fake_btn = el()
+        .key("start-fake")
+        .size(150.0, 40.0)
+        .radius(6.0)
+        .fill(tok::accent(0, dark.unwrap_or(false)))
+        .on_press(|s: &mut AppState| {
+            if let Err(e) = s.start_strategy("FAKE") {
+                eprintln!("Error starting strategy: {}", e);
+            }
+        })
+        .child(
+            text("Запустить: FAKE")
+                .font(type_::BODY)
+                .color(t.text)
+        );
+
+    let stop_strategy_btn = el()
+        .key("stop-strategy")
+        .size(150.0, 40.0)
+        .radius(6.0)
+        .fill(t.control_off)
+        .on_press(|s: &mut AppState| {
+            if let Err(e) = s.stop_strategy() {
+                eprintln!("Error stopping strategy: {}", e);
+            }
+        })
+        .child(
+            text("Остановить стратегию")
+                .font(type_::BODY)
+                .color(t.text)
+        );
+
+    let clear_logs_btn = el()
+        .key("clear-logs")
+        .size(150.0, 40.0)
+        .radius(6.0)
+        .fill(t.control_off)
+        .on_press(|s: &mut AppState| {
+            s.clear_logs();
+        })
+        .child(
+            text("Очистить логи")
+                .font(type_::BODY)
+                .color(t.text)
+        );
+
     // Strategy control section
     let strategy_section = SettingsSection::new("strategies", "Стратегии обхода")
         .row(
             SettingsRow::new("current-strategy", "Активная стратегия")
                 .description(s.active_strategy.as_deref().unwrap_or("Не выбрана"))
-                .build(p),
-        )
-        .row(
-            SettingsRow::new("strategy-general", "Стратегия: general")
-                .description("Базовая стратегия обхода")
-                .build(p),
-        )
-        .row(
-            SettingsRow::new("strategy-alt", "Стратегия: ALT")
-                .description("Альтернативная стратегия")
-                .build(p),
-        )
-        .row(
-            SettingsRow::new("strategy-fake", "Стратегия: FAKE")
-                .description("FAKE стратегия для обхода DPI")
                 .build(p),
         );
 
@@ -86,10 +214,42 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .build(p),
         );
 
-    // Use anomaly-rune-ui page component
-    page(p, "zapret-gui", [
-        service_section.build(p),
-        strategy_section.build(p),
-        logs_section.build(p),
-    ])
+    // Build the complete UI with buttons
+    col()
+        .w_full()
+        .h_full()
+        .gap(20.0)
+        .fill(t.bg)
+        .child(service_section.build(p))
+        .child(
+            col()
+                .gap(10.0)
+                .child(
+                    col()
+                        .gap(10.0)
+                        .child(install_btn)
+                        .child(remove_btn)
+                )
+                .child(
+                    col()
+                        .gap(10.0)
+                        .child(start_service_btn)
+                        .child(stop_service_btn)
+                )
+        )
+        .child(strategy_section.build(p))
+        .child(
+            col()
+                .gap(10.0)
+                .child(
+                    col()
+                        .gap(10.0)
+                        .child(start_general_btn)
+                        .child(start_alt_btn)
+                        .child(start_fake_btn)
+                )
+                .child(stop_strategy_btn)
+        )
+        .child(logs_section.build(p))
+        .child(clear_logs_btn)
 }
