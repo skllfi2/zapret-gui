@@ -701,6 +701,11 @@ pub fn build_titlebar(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
         )
         .child(
             StatusPill::new(
+                s.active_strategy.as_deref().unwrap_or("Стратегия: нет")
+            ).build(p)
+        )
+        .child(
+            StatusPill::new(
                 if s.is_admin { "👑 Админ" } else { "👤 Пользователь" }
             ).build(p)
         )
