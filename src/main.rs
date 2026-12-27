@@ -62,6 +62,7 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         app::Section::Settings => views::build_settings_section(s, p, t),
         app::Section::Diagnostics => views::build_diagnostics_section(s, p, t),
         app::Section::Logs => views::build_logs_section(s, p, t),
+        app::Section::About => views::build_about_section(s, p, t),
     };
 
     // Status bar at the bottom

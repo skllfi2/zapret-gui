@@ -23,6 +23,7 @@ pub enum Section {
     Settings,
     Diagnostics,
     Logs,
+    About,
 }
 
 /// Which list is being edited in the Settings section
@@ -115,6 +116,7 @@ impl AppState {
             Section::Settings => 2,
             Section::Diagnostics => 3,
             Section::Logs => 4,
+            Section::About => 5,
         };
         
         let settings_path = UserSettings::default_path();
@@ -132,6 +134,7 @@ impl AppState {
             Section::Settings => 2,
             Section::Diagnostics => 3,
             Section::Logs => 4,
+            Section::About => 5,
         };
         
         self.settings.export_to(path)
@@ -151,6 +154,7 @@ impl AppState {
                     2 => Section::Settings,
                     3 => Section::Diagnostics,
                     4 => Section::Logs,
+                    5 => Section::About,
                     _ => Section::Service,
                 };
                 

@@ -785,6 +785,63 @@ pub fn build_titlebar(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
         )
 }
 
+/// Build the about section view
+pub fn build_about_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
+    let version = env!("CARGO_PKG_VERSION");
+    let app_name = "Zapret GUI";
+    
+    let about_section = SettingsSection::new("about", "О программе")
+        .row(
+            SettingsRow::new("app-name", "Приложение")
+                .description(app_name)
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("app-version", "Версия")
+                .description(version)
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("app-description", "Описание")
+                .description("Графический интерфейс для управления zapret - обходом блокировок Discord, YouTube и Telegram")
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("app-author", "Автор")
+                .description("ZYD Project")
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("app-license", "Лицензия")
+                .description("MIT")
+                .build(p),
+        );
+
+    let status_info = col()
+        .key("status-info")
+        .w_full()
+        .gap(8.0)
+        .child(
+            SettingsSection::new("status", "Текущий статус")
+                .row(
+                    SettingsRow::new("status-summary", "Сводка")
+                        .description(s.status_summary())
+                        .build(p),
+                )
+                .row(
+                    SettingsRow::new("logs-count", "Записей в логах")
+                        .description(format!("{}", s.logs.len()))
+                        .build(p),
+                )
+                .build(p)
+        );
+
+    col()
+        .gap(16.0)
+        .child(about_section.build(p))
+        .child(status_info)
+}
+
 /// Build the sidebar navigation view
 pub fn build_sidebar(s: &AppState, t: rune::tok::Theme, dark: bool) -> El {
     let nav_item = |section: Section, label: &str, icon: &str| -> El {
@@ -835,4 +892,5 @@ pub fn build_sidebar(s: &AppState, t: rune::tok::Theme, dark: bool) -> El {
         .child(nav_item(Section::Settings, "Настройки", "⚙️"))
         .child(nav_item(Section::Diagnostics, "Диагностика", "🔍"))
         .child(nav_item(Section::Logs, "Логи", "📋"))
+        .child(nav_item(Section::About, "О программе", "ℹ️"))
 }
