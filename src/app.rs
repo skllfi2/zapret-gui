@@ -703,7 +703,7 @@ impl AppState {
         // Take ownership temporarily to avoid borrow issues
         let updater = self.binary_updater.take();
         
-        if let Some(mut updater) = updater {
+        if let Some(updater) = updater {
             match updater.check_for_updates() {
                 Ok(updates) => {
                     if updates.is_empty() {

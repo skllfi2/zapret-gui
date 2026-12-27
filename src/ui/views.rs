@@ -1211,12 +1211,26 @@ pub fn build_settings_shell(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
         Section::About => "О программе",
     };
 
+    // Close button in the pane header (borderless window has no native close)
+    let close_btn = el()
+        .key("close-btn")
+        .size(32.0, 32.0)
+        .radius(6.0)
+        .fill(t.control_off)
+        .motion(motion::SNAP)
+        .help("Закрыть приложение")
+        .on_press(|_s: &mut AppState, tx: &mut Tx| {
+            tx.quit();
+        })
+        .child(text("✕").font(type_::BODY).color(t.text));
+
     let mut shell = SettingsShell::new(title, body);
     shell = shell
         .style(s.shell_style)
         .head(head)
         .nav(nav)
         .foot(foot)
+        .action(close_btn)
         .sidebar(&s.sidebar, |s: &mut AppState| &mut s.sidebar);
 
     shell.build(p)
