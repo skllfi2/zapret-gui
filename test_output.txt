@@ -1,0 +1,391 @@
+warning: zapret-gui@0.1.0: Copied ACTIVE_DISCORD_UDP.bin
+warning: zapret-gui@0.1.0: Copied ACTIVE_GAME_UDP.bin
+warning: zapret-gui@0.1.0: Copied cygwin1.dll
+warning: zapret-gui@0.1.0: Copied quic_initial_4pda_to.bin
+warning: zapret-gui@0.1.0: Copied quic_initial_5ka_ru.bin
+warning: zapret-gui@0.1.0: Copied quic_initial_lemana_pro.bin
+warning: zapret-gui@0.1.0: Copied quic_initial_rutube_ru.bin
+warning: zapret-gui@0.1.0: Copied quic_initial_steamcommunity_com.bin
+warning: zapret-gui@0.1.0: Copied quic_initial_steamstatic_com.bin
+warning: zapret-gui@0.1.0: Copied quic_initial_steam_chat_com.bin
+warning: zapret-gui@0.1.0: Copied quic_initial_tencent_com.bin
+warning: zapret-gui@0.1.0: Copied quic_initial_www_google_com.bin
+warning: zapret-gui@0.1.0: Copied quic_initial_www_google_com_2.bin
+warning: zapret-gui@0.1.0: Copied quic_initial_www_google_com_3.bin
+warning: zapret-gui@0.1.0: Copied stun.bin
+warning: zapret-gui@0.1.0: Copied stun2.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_4pda_to.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_5ka_ru.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_awswaf_com.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_max_ru.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_sochi_park.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_steamstatic_com.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_steam_chat_com.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_teamspeak_com.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_www_google_com.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_www_google_com_2.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_www_google_com_3.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_www_sferum_ru.bin
+warning: zapret-gui@0.1.0: Copied WinDivert.dll
+warning: zapret-gui@0.1.0: Copied WinDivert64.sys
+warning: zapret-gui@0.1.0: Copied winws2.exe
+warning: unused import: `std::path::PathBuf`
+ --> src\app.rs:2:5
+  |
+2 | use std::path::PathBuf;
+  |     ^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> src\config\lists.rs:324:17
+    |
+324 |         let mut lists = UserLists::new(temp_dir.path().to_path_buf());
+    |             ----^^^^^
+    |             |
+    |             help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `zapret-gui` (lib) generated 1 warning (run `cargo fix --lib -p zapret-gui` to apply 1 suggestion)
+warning: `zapret-gui` (lib test) generated 2 warnings (1 duplicate) (run `cargo fix --lib -p zapret-gui --tests` to apply 1 suggestion)
+warning: unused import: `std::path::PathBuf`
+ --> tests\ui_integration_tests.rs:5:9
+  |
+5 |     use std::path::PathBuf;
+  |         ^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling zapret-gui v0.1.0 (F:\Development\Dev\mydev\ZYD)
+warning: unused import: `components::StrategyButton`
+ --> src\ui\mod.rs:6:9
+  |
+6 | pub use components::StrategyButton;
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `logs_view::LogsView`
+ --> src\ui\mod.rs:7:9
+  |
+7 | pub use logs_view::LogsView;
+  |         ^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `main_view::MainView`
+ --> src\ui\mod.rs:8:9
+  |
+8 | pub use main_view::MainView;
+  |         ^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `settings_view::SettingsView`
+ --> src\ui\mod.rs:9:9
+  |
+9 | pub use settings_view::SettingsView;
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: associated items `with_cache_ttl`, `read_list_fresh`, `append_to_list`, and `list_files` are never used
+   --> src\config\lists.rs:37:12
+    |
+ 27 | impl UserLists {
+    | -------------- associated items in this implementation
+...
+ 37 |     pub fn with_cache_ttl(base_path: PathBuf, ttl_seconds: u64) -> Self {
+    |            ^^^^^^^^^^^^^^
+...
+ 75 |     pub fn read_list_fresh(&mut self, name: &str) -> Result<String, ConfigError> {
+    |            ^^^^^^^^^^^^^^^
+...
+101 |     pub fn append_to_list(&mut self, name: &str, line: &str) -> Result<(), ConfigError> {
+    |            ^^^^^^^^^^^^^^
+...
+125 |     pub fn list_files(&self) -> Result<Vec<String>, ConfigError> {
+    |            ^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: associated function `run_service_diagnostics` is never used
+  --> src\diagnostics.rs:23:12
+   |
+ 6 | impl Diagnostics {
+   | ---------------- associated function in this implementation
+...
+23 |     pub fn run_service_diagnostics(bin_path: &str) -> Result<String, DiagnosticsError> {
+   |            ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `StrategyButton` is never constructed
+ --> src\ui\components.rs:2:12
+  |
+2 | pub struct StrategyButton {
+  |            ^^^^^^^^^^^^^^
+
+warning: associated items `new` and `render` are never used
+  --> src\ui\components.rs:8:12
+   |
+ 7 | impl StrategyButton {
+   | ------------------- associated items in this implementation
+ 8 |     pub fn new(name: String, description: String) -> Self {
+   |            ^^^
+...
+13 |     pub fn render(&self) -> String {
+   |            ^^^^^^
+
+warning: struct `StatusPill` is never constructed
+  --> src\ui\components.rs:19:12
+   |
+19 | pub struct StatusPill {
+   |            ^^^^^^^^^^
+
+warning: associated items `new` and `render` are never used
+  --> src\ui\components.rs:25:12
+   |
+24 | impl StatusPill {
+   | --------------- associated items in this implementation
+25 |     pub fn new(label: String, is_success: bool) -> Self {
+   |            ^^^
+...
+29 |     pub fn render(&self) -> String {
+   |            ^^^^^^
+
+warning: struct `LogsView` is never constructed
+ --> src\ui\logs_view.rs:2:12
+  |
+2 | pub struct LogsView {
+  |            ^^^^^^^^
+
+warning: associated items `new`, `append`, `clear`, `render`, `len`, and `is_empty` are never used
+  --> src\ui\logs_view.rs:7:12
+   |
+ 6 | impl LogsView {
+   | ------------- associated items in this implementation
+ 7 |     pub fn new() -> Self {
+   |            ^^^
+...
+12 |     pub fn append(&mut self, line: String) {
+   |            ^^^^^^
+...
+17 |     pub fn clear(&mut self) {
+   |            ^^^^^
+...
+22 |     pub fn render(&self) -> String {
+   |            ^^^^^^
+...
+40 |     pub fn len(&self) -> usize {
+   |            ^^^
+...
+45 |     pub fn is_empty(&self) -> bool {
+   |            ^^^^^^^^
+
+warning: struct `MainView` is never constructed
+ --> src\ui\main_view.rs:5:12
+  |
+5 | pub struct MainView;
+  |            ^^^^^^^^
+
+warning: associated items `new` and `render` are never used
+  --> src\ui\main_view.rs:8:12
+   |
+ 7 | impl MainView {
+   | ------------- associated items in this implementation
+ 8 |     pub fn new() -> Self {
+   |            ^^^
+...
+13 |     pub fn render(&self, state: &AppState) -> String {
+   |            ^^^^^^
+
+warning: struct `SettingsView` is never constructed
+ --> src\ui\settings_view.rs:4:12
+  |
+4 | pub struct SettingsView;
+  |            ^^^^^^^^^^^^
+
+warning: associated items `new` and `render` are never used
+  --> src\ui\settings_view.rs:7:12
+   |
+ 6 | impl SettingsView {
+   | ----------------- associated items in this implementation
+ 7 |     pub fn new() -> Self {
+   |            ^^^
+...
+12 |     pub fn render(&self, lists: &UserLists) -> String {
+   |            ^^^^^^
+
+warning: methods `spawn_strategy` and `run_service_bat` are never used
+  --> src\zapret\process.rs:30:12
+   |
+ 8 | impl ProcessAdapter {
+   | ------------------- methods in this implementation
+...
+30 |     pub fn spawn_strategy(&self, args: &[String]) -> Result<Child, ProcessError> {
+   |            ^^^^^^^^^^^^^^
+...
+42 |     pub fn run_service_bat(&self, command: &str) -> Result<ProcessOutput, ProcessError> {
+   |            ^^^^^^^^^^^^^^^
+
+warning: field `success` is never read
+  --> src\zapret\process.rs:63:9
+   |
+60 | pub struct ProcessOutput {
+   |            ------------- field in this struct
+...
+63 |     pub success: bool,
+   |         ^^^^^^^
+   |
+   = note: `ProcessOutput` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: struct `Strategy` is never constructed
+ --> src\zapret\strategy.rs:3:12
+  |
+3 | pub struct Strategy {
+  |            ^^^^^^^^
+
+warning: associated functions `available` and `by_name` are never used
+  --> src\zapret\strategy.rs:11:12
+   |
+ 9 | impl Strategy {
+   | ------------- associated functions in this implementation
+10 |     /// Get all available strategies
+11 |     pub fn available() -> Vec<Strategy> {
+   |            ^^^^^^^^^
+...
+32 |     pub fn by_name(name: &str) -> Option<Strategy> {
+   |            ^^^^^^^
+
+warning: associated items `with_cache_ttl`, `read_list_fresh`, `append_to_list`, `list_files`, `clear_cache`, and `cache_stats` are never used
+   --> src\config\lists.rs:37:12
+    |
+ 27 | impl UserLists {
+    | -------------- associated items in this implementation
+...
+ 37 |     pub fn with_cache_ttl(base_path: PathBuf, ttl_seconds: u64) -> Self {
+    |            ^^^^^^^^^^^^^^
+...
+ 75 |     pub fn read_list_fresh(&mut self, name: &str) -> Result<String, ConfigError> {
+    |            ^^^^^^^^^^^^^^^
+...
+101 |     pub fn append_to_list(&mut self, name: &str, line: &str) -> Result<(), ConfigError> {
+    |            ^^^^^^^^^^^^^^
+...
+125 |     pub fn list_files(&self) -> Result<Vec<String>, ConfigError> {
+    |            ^^^^^^^^^^
+...
+251 |     pub fn clear_cache(&mut self) {
+    |            ^^^^^^^^^^^
+...
+256 |     pub fn cache_stats(&self) -> (usize, u64) {
+    |            ^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `zapret-gui` (test "ui_integration_tests") generated 1 warning (run `cargo fix --test "ui_integration_tests" -p zapret-gui` to apply 1 suggestion)
+warning: `zapret-gui` (bin "zapret-gui" test) generated 22 warnings (2 duplicates) (run `cargo fix --bin "zapret-gui" -p zapret-gui --tests` to apply 4 suggestions)
+warning: `zapret-gui` (bin "zapret-gui") generated 21 warnings (20 duplicates)
+warning: unused import: `std::fs`
+ --> tests\config_tests.rs:3:9
+  |
+3 |     use std::fs;
+  |         ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `std::path::PathBuf`
+ --> tests\config_tests.rs:4:9
+  |
+4 |     use std::path::PathBuf;
+  |         ^^^^^^^^^^^^^^^^^^
+
+error[E0596]: cannot borrow `lists` as mutable, as it is not declared as mutable
+  --> tests\config_tests.rs:11:13
+   |
+11 |         let lists = UserLists::new(temp_dir.path().to_path_buf());
+   |             ^^^^^ not mutable
+...
+15 |         lists.write_list("test-list", content).unwrap();
+   |         ----- cannot borrow as mutable
+...
+18 |         let read_content = lists.read_list("test-list").unwrap();
+   |                            ----- cannot borrow as mutable
+   |
+help: consider changing this to be mutable
+   |
+11 |         let mut lists = UserLists::new(temp_dir.path().to_path_buf());
+   |             +++
+
+error[E0596]: cannot borrow `lists` as mutable, as it is not declared as mutable
+  --> tests\config_tests.rs:25:13
+   |
+25 |         let lists = UserLists::new(temp_dir.path().to_path_buf());
+   |             ^^^^^ not mutable
+...
+28 |         lists.append_to_list("test-append", "first.com").unwrap();
+   |         ----- cannot borrow as mutable
+29 |         lists.append_to_list("test-append", "second.com").unwrap();
+   |         ----- cannot borrow as mutable
+30 |
+31 |         let content = lists.read_list("test-append").unwrap();
+   |                       ----- cannot borrow as mutable
+   |
+help: consider changing this to be mutable
+   |
+25 |         let mut lists = UserLists::new(temp_dir.path().to_path_buf());
+   |             +++
+
+error[E0596]: cannot borrow `lists` as mutable, as it is not declared as mutable
+  --> tests\config_tests.rs:39:13
+   |
+39 |         let lists = UserLists::new(temp_dir.path().to_path_buf());
+   |             ^^^^^ not mutable
+...
+42 |         lists.write_list("list1", "test1").unwrap();
+   |         ----- cannot borrow as mutable
+43 |         lists.write_list("list2", "test2").unwrap();
+   |         ----- cannot borrow as mutable
+   |
+help: consider changing this to be mutable
+   |
+39 |         let mut lists = UserLists::new(temp_dir.path().to_path_buf());
+   |             +++
+
+error[E0596]: cannot borrow `lists` as mutable, as it is not declared as mutable
+  --> tests\config_tests.rs:56:22
+   |
+56 |         let result = lists.read_list("nonexistent");
+   |                      ^^^^^ cannot borrow as mutable
+   |
+help: consider changing this to be mutable
+   |
+53 |         let mut lists = UserLists::new(temp_dir.path().to_path_buf());
+   |             +++
+
+For more information about this error, try `rustc --explain E0596`.
+warning: `zapret-gui` (test "config_tests") generated 2 warnings
+warning: zapret-gui@0.1.0: Copied ACTIVE_DISCORD_UDP.bin
+warning: zapret-gui@0.1.0: Copied ACTIVE_GAME_UDP.bin
+warning: zapret-gui@0.1.0: Copied cygwin1.dll
+warning: zapret-gui@0.1.0: Copied quic_initial_4pda_to.bin
+warning: zapret-gui@0.1.0: Copied quic_initial_5ka_ru.bin
+warning: zapret-gui@0.1.0: Copied quic_initial_lemana_pro.bin
+warning: zapret-gui@0.1.0: Copied quic_initial_rutube_ru.bin
+warning: zapret-gui@0.1.0: Copied quic_initial_steamcommunity_com.bin
+warning: zapret-gui@0.1.0: Copied quic_initial_steamstatic_com.bin
+warning: zapret-gui@0.1.0: Copied quic_initial_steam_chat_com.bin
+warning: zapret-gui@0.1.0: Copied quic_initial_tencent_com.bin
+warning: zapret-gui@0.1.0: Copied quic_initial_www_google_com.bin
+warning: zapret-gui@0.1.0: Copied quic_initial_www_google_com_2.bin
+warning: zapret-gui@0.1.0: Copied quic_initial_www_google_com_3.bin
+warning: zapret-gui@0.1.0: Copied stun.bin
+warning: zapret-gui@0.1.0: Copied stun2.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_4pda_to.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_5ka_ru.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_awswaf_com.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_max_ru.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_sochi_park.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_steamstatic_com.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_steam_chat_com.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_teamspeak_com.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_www_google_com.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_www_google_com_2.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_www_google_com_3.bin
+warning: zapret-gui@0.1.0: Copied tls_clienthello_www_sferum_ru.bin
+warning: zapret-gui@0.1.0: Copied WinDivert.dll
+warning: zapret-gui@0.1.0: Copied WinDivert64.sys
+warning: zapret-gui@0.1.0: Copied winws2.exe
+error: could not compile `zapret-gui` (test "config_tests") due to 4 previous errors; 2 warnings emitted

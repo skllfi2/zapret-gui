@@ -81,7 +81,7 @@ impl AppState {
     
     /// Reload lists from disk
     pub fn reload_lists(&mut self) {
-        if let Some(lists) = &self.lists {
+        if let Some(lists) = &mut self.lists {
             match lists.read_list("list-general") {
                 Ok(content) => self.list_general = content,
                 Err(e) => self.logs.push(format!("Failed to read list-general: {}", e)),
@@ -101,7 +101,7 @@ impl AppState {
     
     /// Save a list to disk
     pub fn save_list(&mut self, name: &str, content: &str) -> Result<(), String> {
-        if let Some(lists) = &self.lists {
+        if let Some(lists) = &mut self.lists {
             match lists.write_list(name, content) {
                 Ok(_) => {
                     self.logs.push(format!("List '{}' saved successfully", name));
