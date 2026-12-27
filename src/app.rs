@@ -98,6 +98,9 @@ impl AppState {
         // Load user settings
         let settings_path = UserSettings::default_path();
         state.settings = UserSettings::load(&settings_path);
+
+        // Theme: resolve the runtime dark preference from persisted settings
+        state.dark = Some(state.settings.dark_mode);
         
         // Restore last active section
         state.active_section = match state.settings.last_section {
@@ -141,6 +144,8 @@ impl AppState {
             Section::About => 5,
         };
         
+        self.settings.dark_mode = self.dark.unwrap_or(true);
+
         let settings_path = UserSettings::default_path();
         if let Err(e) = self.settings.save(&settings_path) {
             self.log(format!("Failed to save settings: {}", e));
@@ -159,6 +164,8 @@ impl AppState {
             Section::About => 5,
         };
         
+        self.settings.dark_mode = self.dark.unwrap_or(true);
+
         self.settings.export_to(path)
             .map_err(|e| format!("Failed to export settings: {}", e))
     }
@@ -168,6 +175,7 @@ impl AppState {
         match UserSettings::import_from(path) {
             Ok(settings) => {
                 self.settings = settings;
+                self.dark = Some(self.settings.dark_mode);
                 
                 // Restore active section
                 self.active_section = match self.settings.last_section {

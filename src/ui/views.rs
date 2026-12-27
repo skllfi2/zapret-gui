@@ -4,11 +4,11 @@
 //! for better testability and maintainability.
 
 use crate::app::{AppState, Section, EditingList};
-use rune::{Color, El, Tx, col, el, row, text, text_input, TextStyle};
-use rune::tok::{self, type_, motion};
+use rune::{Color, El, ScrollSpec, Tx, col, el, row, text, text_input, TextStyle};
+use rune::tok::{type_, motion};
 use anomaly_rune_ui::{
     Paint, SettingsSection, SettingsRow, StatusPill, Tone, Toast, ConfirmButton, Callout,
-    ModalPanel, ModalSheet, ModalWidth, ScrimBounds, AboutPane, UpdateStatus as AnomalyUpdateStatus,
+    ModalPanel, ModalSheet, ModalWidth, ScrimBounds, AboutPane,
     Channel, CommandPalette, PaletteItem, NavItem, SettingsShell, Segmented,
     Button, ButtonTone, ButtonSize,
 };
@@ -283,7 +283,9 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
             s.toggle_game_filter_with_restart();
             tx.instant();
         })
-        .build(p.k);
+        .build(p.k)
+        .grow(1.0)
+        .min_w(0.0);
 
     let ipset_filter_switch = Switch::new(s.ipset_filter_enabled)
         .web()
@@ -294,7 +296,9 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
             s.toggle_ipset_filter_with_restart();
             tx.instant();
         })
-        .build(p.k);
+        .build(p.k)
+        .grow(1.0)
+        .min_w(0.0);
 
     let auto_update_switch = Switch::new(s.auto_update_enabled)
         .web()
@@ -319,7 +323,12 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
     let check_updates_btn = action_btn("check-updates", "Проверить обновления", ButtonTone::Primary, |s: &mut AppState| s.check_updates());
 
     // P2 actions
-    let youtube_ws_label = if s.youtube_ws_mode.is_empty() || s.youtube_ws_mode == "off" { "YouTube WS: выкл" } else { "YouTube WS: вкл" };
+    let youtube_ws_label = match s.youtube_ws_mode.as_str() {
+        "" | "off" => "YouTube WS: выкл",
+        "on" => "YouTube WS: вкл",
+        "alt" => "YouTube WS: alt",
+        _ => "YouTube WS: выкл",
+    };
     let youtube_ws_btn = action_btn("youtube-ws", youtube_ws_label, ButtonTone::Neutral, |s: &mut AppState| s.cycle_youtube_ws());
     let replace_fakes_btn = action_btn("replace-fakes", "Заменить фейки", ButtonTone::Neutral, |s: &mut AppState| s.replace_active_fakes());
     let run_tests_btn = action_btn("run-tests", "Запустить тесты", ButtonTone::Neutral, |s: &mut AppState| s.run_tests());
@@ -335,7 +344,7 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
             .radius(6.0)
             .px(12.0)
             .py(8.0)
-            .child(text(&s.update_status).font(type_::BODY).color(t.text))
+            .child(text(&s.update_status).font(type_::BODY).color(t.text).wrap())
     };
 
     // List editing area (shown when editing)
@@ -407,7 +416,8 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
                         .radius(6.0)
                         .px(12.0)
                         .py(8.0)
-                        .child(text(&s.list_general).font(type_::BODY).color(t.text))
+                        .scroll(ScrollSpec::default())
+                        .child(text(&s.list_general).font(type_::BODY).color(t.text).wrap())
                 )
         )
         .child(
@@ -423,7 +433,8 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
                         .radius(6.0)
                         .px(12.0)
                         .py(8.0)
-                        .child(text(&s.list_exclude).font(type_::BODY).color(t.text))
+                        .scroll(ScrollSpec::default())
+                        .child(text(&s.list_exclude).font(type_::BODY).color(t.text).wrap())
                 )
         )
         .child(
@@ -439,7 +450,8 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
                         .radius(6.0)
                         .px(12.0)
                         .py(8.0)
-                        .child(text(&s.ipset_all).font(type_::BODY).color(t.text))
+                        .scroll(ScrollSpec::default())
+                        .child(text(&s.ipset_all).font(type_::BODY).color(t.text).wrap())
                 )
         );
 
@@ -502,6 +514,7 @@ pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme) ->
             text(&s.diagnostics_output)
                 .font(type_::BODY)
                 .color(t.text)
+                .wrap()
         );
 
     let diagnostics_section = SettingsSection::new("diagnostics", "Системные проверки")
@@ -561,6 +574,7 @@ pub fn build_logs_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
             text(&logs_text)
                 .font(type_::BODY)
                 .color(t.text)
+                .wrap()
         );
 
     let logs_section = SettingsSection::new("logs", "Журнал событий")
@@ -580,98 +594,6 @@ pub fn build_logs_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
                 .child(copy_logs_btn)
         )
         .child(logs_display)
-}
-
-/// Build the titlebar view
-pub fn build_titlebar(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
-    let refresh_btn = el()
-        .key("refresh-btn")
-        .size(32.0, 32.0)
-        .radius(6.0)
-        .fill(t.control_off)
-        .motion(motion::SNAP)
-        .on_press(|s: &mut AppState| {
-            s.refresh_statuses();
-        })
-        .child(
-            text("🔄")
-                .font(type_::BODY)
-                .color(t.text)
-        );
-
-    row()
-        .window_drag()
-        .key("titlebar")
-        .w_full()
-        .h(48.0)
-        .fill(t.card)
-        .px(16.0)
-        .center_y()
-        .gap(12.0)
-        .motion(motion::SNAP)
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(
-                    text("⚡ Zapret GUI")
-                        .font(type_::TITLE)
-                        .color(t.text)
-                )
-                .child(
-                    text(format!("v{}", env!("CARGO_PKG_VERSION")))
-                        .font(type_::BODY)
-                        .color(t.text_secondary)
-                )
-        )
-        .child(
-            col().grow(1.0)
-        )
-        .child(
-            row()
-                .gap(6.0)
-                .center_y()
-                .child(
-                    // Pulsing dot = "service live" breathing indicator
-                    if s.service_running {
-                        p.pulsing_dot(Tone::Success)
-                    } else {
-                        p.pulsing_dot(Tone::Muted)
-                    }
-                )
-                .child(
-                    StatusPill::new(
-                        if s.service_running { "✓ Запущен" } else { "✗ Остановлен" }
-                    ).build(p)
-                )
-        )
-        .child(
-            StatusPill::new(
-                s.active_strategy.as_deref().unwrap_or("Стратегия: нет")
-            ).build(p)
-        )
-        .child(
-            StatusPill::new(
-                if s.is_admin { "👑 Админ" } else { "👤 Пользователь" }
-            ).build(p)
-        )
-        .child(refresh_btn)
-        .child(
-            el()
-                .key("close-btn")
-                .size(32.0, 32.0)
-                .radius(6.0)
-                .fill(t.control_off)
-                .motion(motion::SNAP)
-                .on_press(|_: &mut AppState| {
-                    eprintln!("Close button pressed");
-                })
-                .child(
-                    text("✕")
-                        .font(type_::BODY)
-                        .color(t.text)
-                )
-        )
 }
 
 /// Build binary updates section
@@ -721,16 +643,15 @@ fn build_binary_updates_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
             }))
     };
 
-    let status_text = match &s.update_check_status {
-        crate::updater::UpdateCheckStatus::Idle => "Не проверялось",
-        crate::updater::UpdateCheckStatus::Checking => "Проверяется...",
-        crate::updater::UpdateCheckStatus::UpToDate => "Все актуально",
+    let status_text: String = match &s.update_check_status {
+        crate::updater::UpdateCheckStatus::Idle => "Не проверялось".to_string(),
+        crate::updater::UpdateCheckStatus::Checking => "Проверяется...".to_string(),
+        crate::updater::UpdateCheckStatus::UpToDate => "Все актуально".to_string(),
         crate::updater::UpdateCheckStatus::UpdateAvailable(updates) => {
-            // Safe to use len() since we're just displaying count
-            Box::leak(format!("Доступно: {}", updates.len()).into_boxed_str())
+            format!("Доступно: {}", updates.len())
         },
         crate::updater::UpdateCheckStatus::Error(e) => {
-            Box::leak(format!("Ошибка: {}", e).into_boxed_str())
+            format!("Ошибка: {}", e)
         },
     };
 
@@ -839,7 +760,7 @@ pub fn mount_command_palette(s: &AppState, p: Paint, layer: &mut Vec<El>) {
                 "cmd-clear-logs" => s.clear_logs(),
                 "cmd-check-updates" => s.check_binary_updates(),
                 "cmd-toggle-theme" => {
-                    let next = !s.dark.unwrap_or(cx_system_dark_default());
+                    let next = !s.dark.unwrap_or(true);
                     s.dark = Some(next);
                     tx.set_color_scheme(if next {
                         rune::ColorScheme::Dark
@@ -858,47 +779,17 @@ pub fn mount_command_palette(s: &AppState, p: Paint, layer: &mut Vec<El>) {
     .mount(p, layer);
 }
 
-/// Default dark preference when state is None (follow OS -> default dark for this app)
-fn cx_system_dark_default() -> bool {
-    true
-}
-
-/// Map our update-check status to anomaly-rune-ui's AboutPane UpdateStatus
-fn map_update_status(status: &crate::updater::UpdateCheckStatus, updates: &[crate::updater::BinaryUpdateInfo]) -> AnomalyUpdateStatus {
-    match status {
-        crate::updater::UpdateCheckStatus::Idle => AnomalyUpdateStatus::Disabled {
-            reason: "Нажмите «Проверить обновления», чтобы найти новые версии бинарников".to_string(),
-        },
-        crate::updater::UpdateCheckStatus::Checking => AnomalyUpdateStatus::Checking,
-        crate::updater::UpdateCheckStatus::UpToDate => AnomalyUpdateStatus::UpToDate,
-        crate::updater::UpdateCheckStatus::UpdateAvailable(_) => {
-            let version = updates.first()
-                .map(|u| u.available_version.clone())
-                .unwrap_or_else(|| "новая версия".to_string());
-            AnomalyUpdateStatus::Available { version }
-        }
-        crate::updater::UpdateCheckStatus::Error(e) => AnomalyUpdateStatus::Failed {
-            reason: e.clone(),
-        },
-    }
-}
 
 /// Build the about section view (AboutPane + status + binary updates)
 pub fn build_about_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
     let version = env!("CARGO_PKG_VERSION");
     let app_name = "Zapret GUI";
 
-    let update_status = map_update_status(&s.update_check_status, &s.available_updates);
-
-    // AboutPane: app identity + update card with check/update action
+    // AboutPane: app identity only. The update card lives in the localized
+    // build_binary_updates_section below — AboutPane's own card ships untranslated
+    // English strings ("Updates" / "Software update" / "Install and Relaunch").
     let about_pane = AboutPane::new(app_name, version)
         .channel(Channel::Stable)
-        .update(update_status)
-        .update_detail("Графический интерфейс для управления zapret — обход блокировок Discord, YouTube и Telegram. Автор: ZYD Project. Лицензия: MIT.")
-        .on_update(|s: &mut AppState, tx: &mut Tx| {
-            s.check_binary_updates();
-            tx.instant();
-        })
         .build(p);
 
     let status_info = col()
@@ -986,7 +877,7 @@ pub fn build_settings_shell(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
         );
 
     // Sidebar foot: appearance (Light/Dark) control
-    let foot = Segmented::new("appearance", &["Light", "Dark"], s.dark.map(usize::from))
+    let foot = Segmented::new("appearance", &["Light", "Dark"], Some(usize::from(s.dark.unwrap_or(true))))
         .on_pick(|s: &mut AppState, index, tx: &mut Tx| {
             s.dark = Some(index == 1);
             tx.set_color_scheme(if index == 1 {
@@ -1030,57 +921,4 @@ pub fn build_settings_shell(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
         .sidebar(&s.sidebar, |s: &mut AppState| &mut s.sidebar);
 
     shell.build(p)
-}
-
-/// Build the sidebar navigation view (legacy hand-rolled sidebar, kept as fallback)
-pub fn build_sidebar(s: &AppState, t: rune::tok::Theme, dark: bool) -> El {
-    let nav_item = |section: Section, label: &str, icon: &str| -> El {
-        let is_active = s.active_section == section;
-        el()
-            .key(format!("nav-{}", label))
-            .w_full()
-            .h(48.0)
-            .px(16.0)
-            .radius(8.0)
-            .fill(if is_active { tok::accent(0, dark) } else { t.card })
-            .motion(motion::GLIDE)
-            .on_press(move |s: &mut AppState| {
-                s.active_section = section;
-                // Save settings when switching sections
-                s.save_settings();
-                // Refresh statuses when switching sections
-                s.check_admin();
-                s.check_service_status();
-            })
-            .child(
-                row()
-                    .gap(12.0)
-                    .center_y()
-                    .child(
-                        text(icon)
-                            .font(type_::BODY)
-                            .color(if is_active { t.text } else { t.text_secondary })
-                    )
-                    .child(
-                        text(label)
-                            .font(type_::BODY)
-                            .color(if is_active { t.text } else { t.text_secondary })
-                    )
-            )
-    };
-
-    col()
-        .key("sidebar")
-        .w(220.0)
-        .h_full()
-        .fill(t.card)
-        .px(16.0)
-        .py(16.0)
-        .gap(8.0)
-        .child(nav_item(Section::Service, "Служба", "🔧"))
-        .child(nav_item(Section::Strategies, "Стратегии", "🚀"))
-        .child(nav_item(Section::Settings, "Настройки", "⚙️"))
-        .child(nav_item(Section::Diagnostics, "Диагностика", "🔍"))
-        .child(nav_item(Section::Logs, "Логи", "📋"))
-        .child(nav_item(Section::About, "О программе", "ℹ️"))
 }
