@@ -4,9 +4,15 @@
 //! for better testability and maintainability.
 
 use crate::app::{AppState, Section, EditingList};
-use rune::{El, col, el, row, text, text_input, TextStyle};
+use rune::{Color, El, col, el, row, text, text_input, TextStyle};
 use rune::tok::{self, type_, motion};
 use anomaly_rune_ui::{Paint, SettingsSection, SettingsRow, StatusPill};
+
+/// Helper to create a hover color (slightly lighter than base)
+fn hover_color(base: Color) -> Color {
+    // Add a slight white overlay for hover effect
+    Color::WHITE.alpha(0.08)
+}
 
 /// Build the service section view
 pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
@@ -15,6 +21,7 @@ pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El 
         .size(200.0, 44.0)
         .radius(8.0)
         .fill(if s.service_installed { t.control_off } else { tok::accent(0, true) })
+        .hover_fill(hover_color(t.control_off))
         .motion(motion::SNAP)
         .on_press(|s: &mut AppState| {
             if let Err(e) = s.install_service() {
