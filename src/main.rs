@@ -57,8 +57,17 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .fill(t.card)
         .px(16.0)
         .center_y()
+        .gap(16.0)
         .child(
             text(s.status_summary())
+                .font(type_::BODY)
+                .color(t.text_secondary)
+        )
+        .child(
+            col().grow(1.0)
+        )
+        .child(
+            text(format!("Записей в логах: {}", s.logs.len()))
                 .font(type_::BODY)
                 .color(t.text_secondary)
         );
