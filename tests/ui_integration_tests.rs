@@ -44,9 +44,8 @@ mod tests {
         state.active_section = Section::Diagnostics;
         assert_eq!(state.active_section, Section::Diagnostics);
         
-        // Change to Logs
-        state.active_section = Section::Logs;
-        assert_eq!(state.active_section, Section::Logs);
+        // The old standalone Logs section is gone — the journal lives inside
+        // Settings now, so there is no Section::Logs to navigate to.
     }
 
     #[test]

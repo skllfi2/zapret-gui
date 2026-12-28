@@ -64,12 +64,13 @@ fn main() {
     // Keyboard shortcuts: Ctrl+1..6 switch sections, Ctrl+R refresh, Escape clears error
     fn on_key(s: &mut AppState, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
         use rune::Key;
-        // Ctrl+<digit> section switching
+        // Ctrl+<digit> section switching (5 opens Settings — the event journal
+        // lives there now)
         let digit_section = if ev.is_command('1') { Some(Section::Service) }
             else if ev.is_command('2') { Some(Section::Strategies) }
             else if ev.is_command('3') { Some(Section::Settings) }
             else if ev.is_command('4') { Some(Section::Diagnostics) }
-            else if ev.is_command('5') { Some(Section::Logs) }
+            else if ev.is_command('5') { Some(Section::Settings) }
             else if ev.is_command('6') { Some(Section::About) }
             else { None };
         if let Some(section) = digit_section {

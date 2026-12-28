@@ -181,20 +181,30 @@ mod tests {
     fn test_parse_os_info() {
         use zapret_gui::app::parse_os_info;
 
+        // The build number decides Win10 vs Win11 (22000+ = 11) even when
+        // ProductName is stale — OEM/upgrade images keep "Windows 10 Pro" on
+        // a 26xxx build (the real-world case this parser exists for); the
+        // DisplayVersion joins when the dump carries one.
         let dump = "
 HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion
-    ProductName    REG_SZ    Windows 11 Pro
-    CurrentBuild    REG_SZ    26200
-    CurrentBuildNumber    REG_SZ    26200
+    ProductName    REG_SZ    Windows 10 Pro
+    CurrentBuild    REG_SZ    26300
+    CurrentBuildNumber    REG_SZ    26300
     DisplayVersion    REG_SZ    25H2
 ";
-        assert_eq!(parse_os_info(dump), "Windows 11 Pro · сборка 26200");
+        assert_eq!(parse_os_info(dump), "Windows 11 Pro · 25H2 · сборка 26300");
+        // A genuine Win10 dump (build < 22000) stays Win10.
+        let win10 = "
+    ProductName    REG_SZ    Windows 10 Pro
+    CurrentBuildNumber    REG_SZ    19045
+";
+        assert_eq!(parse_os_info(win10), "Windows 10 Pro · сборка 19045");
         // An empty dump falls back…
         assert_eq!(parse_os_info(""), "Windows");
-        // …and a product-only dump drops the build part.
+        // …and a product-only dump drops the missing parts.
         assert_eq!(
-            parse_os_info("    ProductName    REG_SZ    Windows 10 Pro"),
-            "Windows 10 Pro"
+            parse_os_info("    ProductName    REG_SZ    Windows 11 Home"),
+            "Windows 11 Home"
         );
     }
 
@@ -203,13 +213,17 @@ HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion
         use zapret_gui::app::zapret_binary_version_from;
 
         let dir = tempfile::tempdir().unwrap();
-        // Missing version.txt → the placeholder…
-        assert_eq!(zapret_binary_version_from(dir.path()), "—");
-        // …the seeded version trims to the bare string…
+        // Missing version.txt → None (manually placed binaries carry no
+        // version; the About page says so instead of inventing one)…
+        assert_eq!(zapret_binary_version_from(dir.path()), None);
+        // …the written version trims to the bare string…
         std::fs::write(dir.path().join("version.txt"), "2.1.0\n").unwrap();
-        assert_eq!(zapret_binary_version_from(dir.path()), "2.1.0");
-        // …and an empty one is the placeholder again.
+        assert_eq!(
+            zapret_binary_version_from(dir.path()),
+            Some("2.1.0".to_string())
+        );
+        // …and an empty one is None again.
         std::fs::write(dir.path().join("version.txt"), "  \n").unwrap();
-        assert_eq!(zapret_binary_version_from(dir.path()), "—");
+        assert_eq!(zapret_binary_version_from(dir.path()), None);
     }
 }

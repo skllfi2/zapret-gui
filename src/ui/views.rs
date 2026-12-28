@@ -640,6 +640,58 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
                 )
         );
 
+    // The event journal: the old standalone Логи page, now a settings section —
+    // the journal is a settings concern, not a navigation item.
+    let clear_logs_btn = Button::new("Очистить журнал")
+        .tone(ButtonTone::Danger)
+        .key("clear-logs")
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+            s.clear_logs();
+            tx.instant();
+        })
+        .build(p);
+
+    let copy_logs_btn = Button::new("Копировать журнал")
+        .tone(ButtonTone::Neutral)
+        .key("copy-logs")
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+            match s.copy_logs_to_clipboard() {
+                Ok(_) => { s.toasts.push(Toast::success("Журнал скопирован"), tx); }
+                Err(e) => { s.toasts.push(Toast::danger("Ошибка копирования").description(e), tx); }
+            }
+            tx.instant();
+        })
+        .build(p);
+
+    let logs_text = if s.logs.is_empty() {
+        "Журнал пуст".to_string()
+    } else {
+        s.logs.join("\n")
+    };
+
+    let logs_display = col()
+        .key("logs-display")
+        .w_full()
+        .h(160.0)
+        .fill(t.bg)
+        .radius(6.0)
+        .px(12.0)
+        .py(8.0)
+        .scroll(ScrollSpec::default())
+        .child(
+            text(&logs_text)
+                .font(type_::BODY)
+                .color(t.text)
+                .wrap()
+        );
+
+    let logs_section = SettingsSection::new("logs", "Журнал событий")
+        .row(
+            SettingsRow::new("logs-info", "Информация")
+                .description(format!("Записей в журнале: {}", s.logs.len()))
+                .build(p),
+        );
+
     col()
         .gap(16.0)
         .child(program_section.build(p))
@@ -669,6 +721,14 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
                 .child(replace_fakes_btn)
                 .child(run_tests_btn)
         )
+        .child(logs_section.build(p))
+        .child(
+            row()
+                .gap(12.0)
+                .child(clear_logs_btn)
+                .child(copy_logs_btn)
+        )
+        .child(logs_display)
 }
 /// Build the diagnostics section view
 pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
@@ -715,69 +775,6 @@ pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme) ->
         .child(diagnostics_section.build(p))
         .child(run_diagnostics_btn)
         .child(diagnostics_display)
-}
-
-/// Build the logs section view
-pub fn build_logs_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
-    let clear_logs_btn = Button::new("Очистить логи")
-        .tone(ButtonTone::Danger)
-        .key("clear-logs")
-        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
-            s.clear_logs();
-            tx.instant();
-        })
-        .build(p);
-
-    let copy_logs_btn = Button::new("Копировать логи")
-        .tone(ButtonTone::Neutral)
-        .key("copy-logs")
-        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
-            match s.copy_logs_to_clipboard() {
-                Ok(_) => { s.toasts.push(Toast::success("Логи скопированы"), tx); }
-                Err(e) => { s.toasts.push(Toast::danger("Ошибка копирования").description(e), tx); }
-            }
-            tx.instant();
-        })
-        .build(p);
-
-    let logs_text = if s.logs.is_empty() {
-        "Логи пусты".to_string()
-    } else {
-        s.logs.join("\n")
-    };
-
-    let logs_display = col()
-        .key("logs-display")
-        .w_full()
-        .grow(1.0)
-        .fill(t.bg)
-        .radius(6.0)
-        .px(12.0)
-        .py(8.0)
-        .child(
-            text(&logs_text)
-                .font(type_::BODY)
-                .color(t.text)
-                .wrap()
-        );
-
-    let logs_section = SettingsSection::new("logs", "Журнал событий")
-        .row(
-            SettingsRow::new("logs-info", "Информация")
-                .description(format!("Записей в логах: {}", s.logs.len()))
-                .build(p),
-        );
-
-    col()
-        .gap(16.0)
-        .child(logs_section.build(p))
-        .child(
-            row()
-                .gap(12.0)
-                .child(clear_logs_btn)
-                .child(copy_logs_btn)
-        )
-        .child(logs_display)
 }
 
 /// Build binary updates section
@@ -919,11 +916,10 @@ pub fn mount_command_palette(s: &AppState, p: Paint, layer: &mut Vec<El>) {
         PaletteItem::new("section-strategies", "Стратегии", "Разделы"),
         PaletteItem::new("section-settings", "Настройки", "Разделы"),
         PaletteItem::new("section-diagnostics", "Диагностика", "Разделы"),
-        PaletteItem::new("section-logs", "Логи", "Разделы"),
         PaletteItem::new("section-about", "О программе", "Разделы"),
         // Commands
         PaletteItem::new("cmd-refresh", "Обновить статусы", "Команды"),
-        PaletteItem::new("cmd-clear-logs", "Очистить логи", "Команды"),
+        PaletteItem::new("cmd-clear-logs", "Очистить журнал", "Команды"),
         PaletteItem::new("cmd-check-updates", "Проверить обновления", "Команды"),
         PaletteItem::new("cmd-toggle-theme", "Переключить тему", "Команды"),
     ];
@@ -938,7 +934,6 @@ pub fn mount_command_palette(s: &AppState, p: Paint, layer: &mut Vec<El>) {
                 "section-strategies" => s.active_section = Section::Strategies,
                 "section-settings" => s.active_section = Section::Settings,
                 "section-diagnostics" => s.active_section = Section::Diagnostics,
-                "section-logs" => s.active_section = Section::Logs,
                 "section-about" => s.active_section = Section::About,
                 "cmd-refresh" => s.refresh_statuses(),
                 "cmd-clear-logs" => s.clear_logs(),
@@ -1012,7 +1007,13 @@ pub fn build_about_section(s: &AppState, p: Paint) -> El {
         )
         .row(
             SettingsRow::new("zapret-version", "Бинарники zapret")
-                .description(format!("v{} (version.txt)", s.zapret_version))
+                .description(match &s.zapret_version {
+                    Some(v) => format!("v{} (version.txt)", v),
+                    // Manually placed binaries carry no version — the updater
+                    // writes version.txt on the first install, so the line says
+                    // so instead of inventing one.
+                    None => "не определена — зафиксируется после первого обновления бинарников (Настройки → Обновления бинарников)".to_string(),
+                })
                 .build(p),
         )
         .row(
@@ -1270,13 +1271,12 @@ pub fn build_sidebar_toggle_mask(s: &AppState, p: Paint) -> El {
 /// hand-rolled titlebar/sidebar/content layout. Uses anomaly-rune-ui SettingsShell
 /// with a resizable/collapsible sidebar and proper nav icons.
 pub fn build_settings_shell(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
-    // Body = active section content
+    // Body = active section content (the event journal lives inside Settings)
     let body = match s.active_section {
         Section::Service => build_service_section(s, p, t),
         Section::Strategies => build_strategies_section(s, p, t),
         Section::Settings => build_settings_section(s, p, t),
         Section::Diagnostics => build_diagnostics_section(s, p, t),
-        Section::Logs => build_logs_section(s, p, t),
         Section::About => build_about_section(s, p),
     };
 
@@ -1309,7 +1309,6 @@ pub fn build_settings_shell(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
             nav_item(s, p, Section::Strategies, "nav-strategies", &icons::GLOBE, "Стратегии", None),
             nav_item(s, p, Section::Settings, "nav-settings", &icons::SLIDERS, "Настройки", None),
             nav_item(s, p, Section::Diagnostics, "nav-diagnostics", &icons::MAGNIFYING_GLASS, "Диагностика", None),
-            nav_item(s, p, Section::Logs, "nav-logs", &icons::CONSOLE, "Логи", None),
             nav_item(s, p, Section::About, "nav-about", &icons::INFO, "О программе", None),
         ]
     } else {
@@ -1317,7 +1316,6 @@ pub fn build_settings_shell(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
             nav_item(s, p, Section::Service, "nav-service", &icons::SERVER, "Служба", service_trailing),
             nav_item(s, p, Section::Strategies, "nav-strategies", &icons::GLOBE, "Стратегии", None),
             nav_item(s, p, Section::Diagnostics, "nav-diagnostics", &icons::MAGNIFYING_GLASS, "Диагностика", None),
-            nav_item(s, p, Section::Logs, "nav-logs", &icons::CONSOLE, "Логи", None),
         ]
     };
 
@@ -1345,7 +1343,6 @@ pub fn build_settings_shell(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
         Section::Strategies => "Стратегии обхода",
         Section::Settings => "Настройки",
         Section::Diagnostics => "Диагностика",
-        Section::Logs => "Журнал событий",
         Section::About => "О программе",
     };
 

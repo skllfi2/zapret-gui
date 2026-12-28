@@ -30,19 +30,19 @@ pub fn zapret_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// The zapret binaries version: version.txt next to the exe (seeded with the
-/// bundled version at first start, refreshed by binary updates), "—" when missing.
-pub fn zapret_binary_version() -> String {
+/// The zapret binaries version: version.txt next to the exe (written by the
+/// binary updater on install), None when the binaries were placed manually and
+/// no update ever ran — the About page then says so instead of inventing one.
+pub fn zapret_binary_version() -> Option<String> {
     zapret_binary_version_from(&zapret_root())
 }
 
 /// [`zapret_binary_version`] over an explicit directory — the testable half.
-pub fn zapret_binary_version_from(dir: &Path) -> String {
+pub fn zapret_binary_version_from(dir: &Path) -> Option<String> {
     std::fs::read_to_string(dir.join("version.txt"))
         .map(|v| v.trim().to_string())
         .ok()
         .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "—".to_string())
 }
 
 /// The value after the `REG_SZ` type marker on a `reg query` line (None when the
@@ -59,34 +59,62 @@ fn reg_sz_value(line: &str) -> Option<String> {
 }
 
 /// Parse a `reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion"` dump
-/// into a human-readable OS line: "Windows 11 Pro · сборка 26200" — whatever
-/// parts the dump carries; "Windows" when none (the About page's fallback).
+/// into a human-readable OS line: "Windows 11 Pro · 25H2 · сборка 26300".
+///
+/// The build number decides Win10 vs Win11 (22000+ = Windows 11, Microsoft's
+/// official boundary) — ProductName alone is unreliable: OEM and upgrade images
+/// keep "Windows 10 Pro" on a 26xxx build. Whatever parts the dump carries join
+/// with " · "; an empty dump yields "Windows" (the About page's fallback).
 pub fn parse_os_info(reg_output: &str) -> String {
     let mut product = String::new();
-    let mut build = String::new();
+    let mut display_version = String::new();
+    let mut build: Option<u64> = None;
     for line in reg_output.lines() {
         let t = line.trim().to_lowercase();
         let value = reg_sz_value(line);
         if t.starts_with("productname") {
             product = value.unwrap_or_default();
+        } else if t.starts_with("displayversion") {
+            display_version = value.unwrap_or_default();
         } else if (t.starts_with("currentbuildnumber") || t.starts_with("currentbuild"))
-            && build.is_empty()
+            && build.is_none()
         {
-            build = value.unwrap_or_default();
+            build = value.and_then(|v| v.trim().parse::<u64>().ok());
         }
     }
+    if product.is_empty() && display_version.is_empty() && build.is_none() {
+        return "Windows".to_string();
+    }
+    // Edition: ProductName minus the OS-name prefix; an unrecognized product
+    // shape (Server builds, odd images) yields no edition — the OS name alone
+    // carries the line, never a doubled "Windows 11 Windows …".
+    let edition = product
+        .strip_prefix("Windows 10 ")
+        .or_else(|| product.strip_prefix("Windows 11 "))
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let os_name = match build {
+        Some(b) if b >= 22000 => "Windows 11",
+        Some(_) => "Windows 10",
+        // No build number — trust ProductName's own OS-name prefix.
+        None if product.starts_with("Windows 11") => "Windows 11",
+        None if product.starts_with("Windows 10") => "Windows 10",
+        None => "Windows",
+    };
     let mut parts: Vec<String> = Vec::new();
-    if !product.is_empty() {
-        parts.push(product);
-    }
-    if !build.is_empty() {
-        parts.push(format!("сборка {}", build));
-    }
-    if parts.is_empty() {
-        "Windows".to_string()
+    parts.push(if edition.is_empty() {
+        os_name.to_string()
     } else {
-        parts.join(" · ")
+        format!("{} {}", os_name, edition)
+    });
+    if !display_version.is_empty() {
+        parts.push(display_version);
     }
+    if let Some(b) = build {
+        parts.push(format!("сборка {}", b));
+    }
+    parts.join(" · ")
 }
 
 /// The OS description, fetched once per process (the About page's row) — the
@@ -142,7 +170,8 @@ pub fn open_url_in_browser(url: &str) -> Result<(), String> {
     }
 }
 
-/// Application sections for navigation
+/// Application sections for navigation. The event journal lives inside
+/// Settings (no separate section): logs are a settings concern, not a page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Section {
     #[default]
@@ -150,7 +179,6 @@ pub enum Section {
     Strategies,
     Settings,
     Diagnostics,
-    Logs,
     About,
 }
 
@@ -224,10 +252,10 @@ pub struct AppState {
     pub shell_style: ShellStyle,
     // UI: strategy search filter (case-insensitive substring over names)
     pub strategy_filter: TextEdit,
-    // About page: OS description, cached at start (e.g. "Windows 11 Pro · сборка 26200")
+    // About page: OS description, cached at start (e.g. "Windows 11 Pro · 25H2 · сборка 26300")
     pub os_info: String,
-    // About page: zapret binaries version (version.txt next to the exe), cached at start
-    pub zapret_version: String,
+    // About page: zapret binaries version (version.txt next to the exe), read at start
+    pub zapret_version: Option<String>,
 }
 
 impl AppState {
@@ -248,16 +276,21 @@ impl AppState {
         state.os_info = os_info_cached();
         state.zapret_version = zapret_binary_version();
         
-        // Restore last active section
+        // Restore last active section (4 was the old standalone Logs page — the
+        // journal now lives inside Settings, so it lands there)
         state.active_section = match state.settings.last_section {
             0 => Section::Service,
             1 => Section::Strategies,
             2 => Section::Settings,
             3 => Section::Diagnostics,
-            4 => Section::Logs,
+            4 => Section::Settings,
             5 => Section::About,
             _ => Section::Service,
         };
+
+        // Binary updater (the About page's version line and the settings'
+        // update section both read its state)
+        state.init_binary_updater();
         
         // Check admin privileges
         state.check_admin();
@@ -296,7 +329,6 @@ impl AppState {
             Section::Strategies => 1,
             Section::Settings => 2,
             Section::Diagnostics => 3,
-            Section::Logs => 4,
             Section::About => 5,
         };
         
@@ -316,7 +348,6 @@ impl AppState {
             Section::Strategies => 1,
             Section::Settings => 2,
             Section::Diagnostics => 3,
-            Section::Logs => 4,
             Section::About => 5,
         };
         
@@ -333,13 +364,13 @@ impl AppState {
                 self.settings = settings;
                 self.dark = Some(self.settings.dark_mode);
                 
-                // Restore active section
+                // Restore active section (4 was the old standalone Logs page)
                 self.active_section = match self.settings.last_section {
                     0 => Section::Service,
                     1 => Section::Strategies,
                     2 => Section::Settings,
                     3 => Section::Diagnostics,
-                    4 => Section::Logs,
+                    4 => Section::Settings,
                     5 => Section::About,
                     _ => Section::Service,
                 };
@@ -926,18 +957,14 @@ impl AppState {
     ///
     /// At runtime the zapret root is the executable's directory (it contains
     /// `bin/` and `lua/`, copied there by build.rs). The installed version is
-    /// tracked in `<exe_dir>/version.txt`, seeded with the bundled version.
+    /// tracked in `<exe_dir>/version.txt`, which the updater writes on install —
+    /// manually placed binaries carry no version, and inventing one would make
+    /// the updater claim "up to date" for whatever release the build happened
+    /// to bundle, so the file is left absent until a real install runs.
     pub fn init_binary_updater(&mut self) {
         if let Ok(exe_path) = std::env::current_exe() {
             if let Some(parent) = exe_path.parent() {
                 let zapret_dir = parent.to_path_buf();
-                let version_file = zapret_dir.join("version.txt");
-
-                // Seed version.txt with the bundled zapret version if missing
-                if !version_file.exists() {
-                    let _ = std::fs::write(&version_file, "2.0.0");
-                }
-
                 self.binary_updater = Some(BinaryUpdater::new(zapret_dir));
                 if let Ok(binaries) = self.binary_updater.as_mut().unwrap().scan_current_binaries() {
                     self.log(format!("Found {} zapret binaries", binaries.len()));
@@ -960,11 +987,13 @@ impl AppState {
                     if updates.is_empty() {
                         self.update_check_status = UpdateCheckStatus::UpToDate;
                         self.available_updates.clear();
-                        self.set_error("Все бинарники актуальны");
+                        // Success is not an error: the section's status line
+                        // carries the verdict, the log keeps the trail.
+                        self.log("Все бинарники актуальны");
                     } else {
                         self.update_check_status = UpdateCheckStatus::UpdateAvailable(updates.clone());
                         self.available_updates = updates;
-                        self.set_error(format!("Доступно обновлений: {}", self.available_updates.len()));
+                        self.log(format!("Доступно обновлений: {}", self.available_updates.len()));
                     }
                 }
                 Err(e) => {
@@ -975,8 +1004,9 @@ impl AppState {
             // Put it back
             self.binary_updater = Some(updater);
         } else {
-            self.update_check_status = UpdateCheckStatus::Error("Binary updater не инициализирован".to_string());
-            self.set_error("Binary updater не инициализирован");
+            let msg = "Обновлятор бинарников не инициализирован".to_string();
+            self.update_check_status = UpdateCheckStatus::Error(msg.clone());
+            self.set_error(&msg);
         }
         
         self.set_loading(false, "");
