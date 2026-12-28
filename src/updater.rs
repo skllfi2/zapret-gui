@@ -386,18 +386,206 @@ fn copy_dir_contents(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Application self-update status (placeholder — app self-update via rune-update is separate).
-#[derive(Debug, Clone)]
-pub enum AppUpdateStatus {
+// ==================== Program (GUI) self-update ====================
+
+/// GitHub releases API URL for the zapret-gui program itself. Empty until the
+/// project publishes releases; the check then reports `NotConfigured` instead of
+/// hitting a repository that does not exist. Asset convention: `zapret-gui.exe`
+/// with GitHub's `sha256:` digest; version = release tag.
+pub const PROGRAM_RELEASES_LATEST: &str = "";
+
+/// Information about a zapret-gui (this program) update.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProgramUpdateInfo {
+    /// Release tag, e.g. "1.2.0".
+    pub version: String,
+    /// The running program's version (CARGO_PKG_VERSION).
+    pub current_version: String,
+    pub download_url: String,
+    /// SHA256 hex of the exe asset (from the GitHub digest).
+    pub checksum: String,
+    pub size_bytes: u64,
+}
+
+/// Status of a program update check.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum ProgramUpdateStatus {
+    #[default]
+    Idle,
+    /// `PROGRAM_RELEASES_LATEST` is not set — no repository to check.
+    NotConfigured,
     UpToDate,
-    UpdateAvailable { version: String, download_url: String },
-    Checking,
+    Available(ProgramUpdateInfo),
     Error(String),
 }
 
-/// Check for application (GUI itself) updates — placeholder.
-pub fn check_app_updates() -> Result<AppUpdateStatus, String> {
-    Ok(AppUpdateStatus::UpToDate)
+/// The program (GUI) self-updater: checks the configured releases repo and swaps
+/// the running exe in place. Windows allows renaming a running exe (only deleting
+/// the mapped image fails), so the swap is: `exe → exe.old`, download → `exe`,
+/// relaunch; the `.old` file is cleaned up on the next start.
+pub struct ProgramUpdater;
+
+impl ProgramUpdater {
+    /// The running program's version.
+    pub fn current_version() -> String {
+        env!("CARGO_PKG_VERSION").to_string()
+    }
+
+    /// Check the configured releases repo for a newer GUI build.
+    pub fn check(&self) -> Result<ProgramUpdateStatus, String> {
+        if PROGRAM_RELEASES_LATEST.is_empty() {
+            return Ok(ProgramUpdateStatus::NotConfigured);
+        }
+        let client = reqwest::blocking::Client::new();
+        let response = client
+            .get(PROGRAM_RELEASES_LATEST)
+            .header("User-Agent", "Zapret-GUI")
+            .send()
+            .map_err(|e| format!("Failed to query GitHub API: {}", e))?;
+
+        if !response.status().is_success() {
+            return Err(format!("GitHub API returned status: {}", response.status()));
+        }
+
+        let release: serde_json::Value = response
+            .json()
+            .map_err(|e| format!("Failed to parse GitHub response: {}", e))?;
+
+        let version = release["tag_name"]
+            .as_str()
+            .ok_or("Missing tag_name in release")?
+            .to_string();
+
+        let current = Self::current_version();
+        if version == current {
+            return Ok(ProgramUpdateStatus::UpToDate);
+        }
+
+        let assets = release["assets"]
+            .as_array()
+            .ok_or("Missing assets in release")?;
+
+        let exe_asset = assets
+            .iter()
+            .find(|a| a["name"].as_str().unwrap_or("").eq_ignore_ascii_case("zapret-gui.exe"));
+        let Some(exe_asset) = exe_asset else {
+            return Err("The release has no zapret-gui.exe asset".to_string());
+        };
+
+        Ok(ProgramUpdateStatus::Available(ProgramUpdateInfo {
+            version,
+            current_version: current,
+            download_url: exe_asset["browser_download_url"]
+                .as_str()
+                .unwrap_or("")
+                .to_string(),
+            checksum: exe_asset["digest"]
+                .as_str()
+                .unwrap_or("")
+                .trim_start_matches("sha256:")
+                .to_string(),
+            size_bytes: exe_asset["size"].as_u64().unwrap_or(0),
+        }))
+    }
+
+    /// Download + verify + swap the running exe. On success the caller relaunches
+    /// — the old process must exit for the new one to run.
+    pub fn apply(&self, update: &ProgramUpdateInfo) -> Result<(), String> {
+        let exe =
+            std::env::current_exe().map_err(|e| format!("Failed to get program path: {}", e))?;
+
+        let temp =
+            std::env::temp_dir().join(format!("zapret_gui_update_{}.exe", std::process::id()));
+        download_file(&update.download_url, &temp)?;
+
+        if !update.checksum.is_empty() {
+            verify_file_checksum(&temp, &update.checksum).map_err(|e| {
+                let _ = fs::remove_file(&temp);
+                format!("SHA256 verification failed: {}", e)
+            })?;
+        }
+
+        // Windows allows renaming a running exe; the old image parks as <exe>.old
+        // and is cleaned up on the next start.
+        let old = exe.with_file_name(format!(
+            "{}.old",
+            exe.file_name().unwrap_or_default().to_string_lossy()
+        ));
+        let _ = fs::remove_file(&old);
+        fs::rename(&exe, &old).map_err(|e| {
+            let _ = fs::remove_file(&temp);
+            format!("Failed to swap the executable (close the app and retry): {}", e)
+        })?;
+        if let Err(e) = fs::rename(&temp, &exe) {
+            let _ = fs::rename(&old, &exe); // rollback
+            return Err(format!("Failed to install the update: {}", e));
+        }
+        Ok(())
+    }
+
+    /// Remove the replaced binary of a previous self-update, if any.
+    pub fn cleanup_old_binary() {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(name) = exe.file_name() {
+                let old = exe.with_file_name(format!("{}.old", name.to_string_lossy()));
+                let _ = fs::remove_file(old);
+            }
+        }
+    }
+}
+
+/// Download a URL to a local path (module-level twin of BinaryUpdater::download_to).
+fn download_file(url: &str, dest: &Path) -> Result<(), String> {
+    let client = reqwest::blocking::Client::new();
+    let response = client
+        .get(url)
+        .send()
+        .map_err(|e| format!("Failed to download: {}", e))?;
+
+    if !response.status().is_success() {
+        return Err(format!("Download failed with status: {}", response.status()));
+    }
+
+    let bytes = response
+        .bytes()
+        .map_err(|e| format!("Failed to read response: {}", e))?;
+
+    fs::write(dest, &bytes)
+        .map_err(|e| format!("Failed to write {}: {}", dest.display(), e))
+}
+
+/// SHA256-verify a file against a hex digest, streamed (the exe is ~100 MB).
+fn verify_file_checksum(path: &Path, expected: &str) -> Result<(), String> {
+    use std::io::Read;
+
+    if !path.exists() {
+        return Err(format!("File not found: {:?}", path));
+    }
+
+    let mut file =
+        fs::File::open(path).map_err(|e| format!("Failed to open file: {}", e))?;
+
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let n = file
+            .read(&mut buffer)
+            .map_err(|e| format!("Failed to read file: {}", e))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+    }
+    let calculated = format!("{:x}", hasher.finalize());
+
+    if calculated.to_lowercase() != expected.to_lowercase() {
+        return Err(format!(
+            "Checksum mismatch: expected {}, got {}",
+            expected, calculated
+        ));
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]

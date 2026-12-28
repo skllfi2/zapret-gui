@@ -126,4 +126,26 @@ mod tests {
         state.reload_strategies();
         assert!(state.selected_strategy.is_none());
     }
+
+    #[test]
+    fn test_relaunch_as_admin_guard() {
+        let mut state = AppState::new();
+
+        // Already elevated → Err, and crucially the process must NOT exit.
+        state.is_admin = true;
+        assert!(state.relaunch_as_admin().is_err());
+    }
+
+    #[test]
+    fn test_program_update_not_configured() {
+        let mut state = AppState::new();
+
+        // PROGRAM_RELEASES_LATEST is empty until the project publishes GUI
+        // releases → the check reports NotConfigured without touching the network.
+        state.check_program_update();
+        assert!(matches!(
+            state.program_update_status,
+            zapret_gui::updater::ProgramUpdateStatus::NotConfigured
+        ));
+    }
 }

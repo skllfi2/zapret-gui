@@ -4,6 +4,7 @@
 //! for better testability and maintainability.
 
 use crate::app::{AppState, Section, EditingList};
+use crate::updater::ProgramUpdateStatus;
 use crate::zapret::settings::{GameFilterMode, YoutubeWsMode};
 use rune::{ChromeInsets, Color, El, ScrollSpec, Tx, col, el, icon, row, text, text_input, TextStyle};
 use rune::tok::type_;
@@ -365,6 +366,85 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
                 .build(p),
         );
 
+    // Program settings: theme + GUI self-update. The theme control moved here
+    // from the sidebar foot; the choice persists through settings.dark_mode.
+    let theme_segmented = Segmented::new(
+        "appearance",
+        &["Light", "Dark"],
+        Some(usize::from(s.dark.unwrap_or(true))),
+    )
+    .on_pick(|s: &mut AppState, index, tx: &mut Tx| {
+        s.dark = Some(index == 1);
+        tx.set_color_scheme(if index == 1 {
+            rune::ColorScheme::Dark
+        } else {
+            rune::ColorScheme::Light
+        });
+        s.save_settings();
+        tx.instant();
+    })
+    .build(p);
+
+    let program_update_desc = match &s.program_update_status {
+        ProgramUpdateStatus::Idle => format!("Текущая версия: v{}", env!("CARGO_PKG_VERSION")),
+        ProgramUpdateStatus::NotConfigured => {
+            "Репозиторий обновлений не настроен — укажите PROGRAM_RELEASES_LATEST в updater.rs".to_string()
+        }
+        ProgramUpdateStatus::UpToDate => {
+            format!("Установлена последняя версия v{}", env!("CARGO_PKG_VERSION"))
+        }
+        ProgramUpdateStatus::Available(info) => format!(
+            "Доступна версия {} (сейчас v{}, {:.1} МБ)",
+            info.version,
+            info.current_version,
+            info.size_bytes as f64 / 1_048_576.0
+        ),
+        ProgramUpdateStatus::Error(e) => format!("Ошибка: {}", e),
+    };
+    let program_update_control = if matches!(s.program_update_status, ProgramUpdateStatus::Available(_)) {
+        Button::new("Установить и перезапустить")
+            .tone(ButtonTone::Primary)
+            .size(ButtonSize::Small)
+            .key("install-program-update")
+            .help("Заменить исполняемый файл и перезапустить приложение")
+            .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+                match s.apply_program_update() {
+                    Ok(()) => {
+                        // The exe is swapped on disk; relaunch into the new one.
+                        tx.relaunch();
+                    }
+                    Err(e) => { s.toasts.push(Toast::danger("Ошибка обновления программы").description(e), tx); }
+                }
+                tx.instant();
+            })
+            .build(p)
+    } else {
+        Button::new("Проверить")
+            .tone(ButtonTone::Neutral)
+            .size(ButtonSize::Small)
+            .key("check-program-update")
+            .help("Проверить обновления приложения на GitHub")
+            .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+                s.check_program_update();
+                tx.instant();
+            })
+            .build(p)
+    };
+
+    let program_section = SettingsSection::new("program", "Программа")
+        .row(
+            SettingsRow::new("theme", "Тема оформления")
+                .description("Светлая или тёмная; сохраняется между запусками")
+                .control(theme_segmented)
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("program-update", "Обновление программы")
+                .description(program_update_desc)
+                .control(program_update_control)
+                .build(p),
+        );
+
     let auto_update_switch = Switch::new(s.auto_update_enabled)
         .web()
         .key("toggle-auto-update")
@@ -382,10 +462,10 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
     let edit_ipset_btn = action_btn("edit-ipset", "Редактировать ipset", ButtonTone::Neutral, |s: &mut AppState| s.begin_edit(EditingList::Ipset));
     let reload_lists_btn = action_btn("reload-lists", "Перечитать списки", ButtonTone::Primary, |s: &mut AppState| s.reload_lists());
 
-    // Update actions
+    // Update actions (the simple check-updates button is gone — the binary
+    // updates section on this same page carries the full check + install flow)
     let update_ipset_btn = action_btn("update-ipset", "Обновить IPSet", ButtonTone::Neutral, |s: &mut AppState| s.update_ipset_list());
     let update_hosts_btn = action_btn("update-hosts", "Обновить hosts", ButtonTone::Neutral, |s: &mut AppState| s.update_hosts_file());
-    let check_updates_btn = action_btn("check-updates", "Проверить обновления", ButtonTone::Primary, |s: &mut AppState| s.check_updates());
 
     // P2 actions (YouTube WS moved to the filters section as a mode picker)
     let replace_fakes_btn = action_btn("replace-fakes", "Заменить фейки", ButtonTone::Neutral, |s: &mut AppState| s.replace_active_fakes());
@@ -515,7 +595,9 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
 
     col()
         .gap(16.0)
+        .child(program_section.build(p))
         .child(filters_section.build(p))
+        .child(build_binary_updates_section(s, p, t))
         .child(
             row()
                 .gap(12.0)
@@ -532,7 +614,6 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
                 .child(update_ipset_btn)
                 .child(update_hosts_btn)
         )
-        .child(check_updates_btn)
         .child(auto_update_switch)
         .child(update_status_display)
         .child(
@@ -832,14 +913,14 @@ pub fn mount_command_palette(s: &AppState, p: Paint, layer: &mut Vec<El>) {
 }
 
 
-/// Build the about section view (AboutPane + status + binary updates)
+/// Build the about section view (AboutPane + status)
 pub fn build_about_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
     let version = env!("CARGO_PKG_VERSION");
     let app_name = "Zapret GUI";
 
-    // AboutPane: app identity only. The update card lives in the localized
-    // build_binary_updates_section below — AboutPane's own card ships untranslated
-    // English strings ("Updates" / "Software update" / "Install and Relaunch").
+    // AboutPane: app identity only. The update cards live in Settings → Программа
+    // / Обновления бинарников — AboutPane's own card ships untranslated English
+    // strings ("Updates" / "Software update" / "Install and Relaunch").
     let about_pane = AboutPane::new(app_name, version)
         .channel(Channel::Stable)
         .build(p);
@@ -867,7 +948,6 @@ pub fn build_about_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
         .gap(16.0)
         .child(about_pane)
         .child(status_info)
-        .child(build_binary_updates_section(s, p, t))
 }
 
 /// Build one sidebar navigation item (polished Anomaly NavItem with icon).
@@ -1014,8 +1094,10 @@ pub fn build_settings_shell(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
         nav_item(s, p, Section::About, "nav-about", &icons::INFO, "О программе"),
     ];
 
-    // Sidebar head: live service status (draggable region for borderless window)
-    let head = row()
+    // Sidebar foot: admin rights + live service status (moved from the head; the
+    // theme control moved to Settings → Программа). The foot is the sidebar's
+    // bottom; the shell's own header strip keeps the drag area.
+    let service_row = row()
         .window_drag()
         .gap(6.0)
         .center_y()
@@ -1028,18 +1110,47 @@ pub fn build_settings_shell(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
             ).build(p)
         );
 
-    // Sidebar foot: appearance (Light/Dark) control
-    let foot = Segmented::new("appearance", &["Light", "Dark"], Some(usize::from(s.dark.unwrap_or(true))))
-        .on_pick(|s: &mut AppState, index, tx: &mut Tx| {
-            s.dark = Some(index == 1);
-            tx.set_color_scheme(if index == 1 {
-                rune::ColorScheme::Dark
-            } else {
-                rune::ColorScheme::Light
-            });
-            tx.instant();
-        })
-        .build(p);
+    let admin_row = if s.is_admin {
+        row()
+            .gap(6.0)
+            .center_y()
+            .child(
+                text("👑 Работает от имени администратора")
+                    .font(type_::BODY)
+                    .color(t.text_secondary)
+                    .wrap()
+            )
+    } else {
+        col()
+            .gap(6.0)
+            .child(
+                text("⚠ Не запущено от имени администратора")
+                    .font(type_::BODY)
+                    .color(t.text_secondary)
+                    .wrap()
+            )
+            .child(
+                Button::new("От имени администратора")
+                    .tone(ButtonTone::Neutral)
+                    .size(ButtonSize::Small)
+                    .key("relaunch-admin")
+                    .help("Перезапустить приложение с повышенными правами (UAC) — нужны для установки службы")
+                    .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+                        match s.relaunch_as_admin() {
+                            // Ok: the elevated instance starts and this process exits.
+                            Ok(()) => {}
+                            Err(e) => { s.toasts.push(Toast::danger("Не удалось повысить права").description(e), tx); }
+                        }
+                        tx.instant();
+                    })
+                    .build(p)
+            )
+    };
+
+    let foot = col()
+        .gap(10.0)
+        .child(admin_row)
+        .child(service_row);
 
     let title = match s.active_section {
         Section::Service => "Служба",
@@ -1056,7 +1167,6 @@ pub fn build_settings_shell(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
     let mut shell = SettingsShell::new(title, body);
     shell = shell
         .style(s.shell_style)
-        .head(head)
         .nav(nav)
         .foot(foot)
         .sidebar(&s.sidebar, |s: &mut AppState| &mut s.sidebar);

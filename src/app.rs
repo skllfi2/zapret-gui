@@ -11,7 +11,7 @@ use crate::zapret::strategy::{Substitutions, list_strategies};
 use crate::zapret::{ProcessAdapter, ServiceAdapter, Strategy};
 use crate::config::{UserLists, UserSettings};
 use crate::diagnostics::Diagnostics;
-use crate::updater::{BinaryUpdater, UpdateCheckStatus, BinaryUpdateInfo};
+use crate::updater::{BinaryUpdater, ProgramUpdateStatus, ProgramUpdater, UpdateCheckStatus, BinaryUpdateInfo};
 
 /// CREATE_NO_WINDOW flag for suppressing console windows on Windows
 #[cfg(windows)]
@@ -97,6 +97,8 @@ pub struct AppState {
     pub binary_updater: Option<BinaryUpdater>,
     pub update_check_status: UpdateCheckStatus,
     pub available_updates: Vec<BinaryUpdateInfo>,
+    // Program (GUI) self-update status
+    pub program_update_status: ProgramUpdateStatus,
     // UI: toasts, theme, confirm state
     pub toasts: ToastHost,
     pub dark: Option<bool>,
@@ -120,6 +122,9 @@ impl AppState {
 
         // Theme: resolve the runtime dark preference from persisted settings
         state.dark = Some(state.settings.dark_mode);
+
+        // Clean up the replaced binary of a previous program self-update
+        ProgramUpdater::cleanup_old_binary();
         
         // Restore last active section
         state.active_section = match state.settings.last_section {
@@ -1119,6 +1124,97 @@ impl AppState {
                 self.logs.push(self.update_status.clone());
             }
         }
+    }
+
+    // ==================== Program (GUI) self-update & elevation ====================
+
+    /// Restart the app elevated (UAC `runas`), then exit this instance. Errors
+    /// when already elevated or when UAC was declined — the process keeps running.
+    pub fn relaunch_as_admin(&mut self) -> Result<(), String> {
+        if self.is_admin {
+            return Err("Приложение уже запущено от имени администратора".to_string());
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let exe = std::env::current_exe()
+                .map_err(|e| format!("Не удалось получить путь к приложению: {}", e))?;
+            use windows::Win32::UI::Shell::{SHELLEXECUTEINFOW, ShellExecuteExW};
+            use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+            use windows::core::PCWSTR;
+            // windows-strings 0.1 (re-exported through windows::core): PCWSTR is a pub
+            // tuple struct over *const u16 — build a null-terminated wide buffer that
+            // outlives the call below.
+            let wide: Vec<u16> = exe
+                .to_string_lossy()
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            unsafe {
+                let verb = windows::core::w!("runas");
+                let mut sei = SHELLEXECUTEINFOW {
+                    cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+                    lpVerb: verb,
+                    lpFile: PCWSTR(wide.as_ptr()),
+                    nShow: SW_SHOWNORMAL.0,
+                    ..Default::default()
+                };
+                ShellExecuteExW(&mut sei).map_err(|e| {
+                    let msg = format!("Не удалось повысить права (UAC отменён?): {}", e);
+                    self.log(&msg);
+                    msg
+                })?;
+            }
+            self.log("Перезапуск от имени администратора...");
+            // The elevated instance starts on its own; exit this one.
+            std::process::exit(0);
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            Err("Повышение прав поддерживается только на Windows".to_string())
+        }
+    }
+
+    /// Check the program's own updates (GUI self-update). The releases repo is
+    /// `updater::PROGRAM_RELEASES_LATEST` — empty until the project publishes
+    /// GUI releases, so the check reports NotConfigured without touching the net.
+    pub fn check_program_update(&mut self) {
+        self.set_loading(true, "Проверка обновлений программы...");
+        match ProgramUpdater.check() {
+            Ok(ProgramUpdateStatus::NotConfigured) => {
+                self.log("Обновления программы: репозиторий не настроен (PROGRAM_RELEASES_LATEST в updater.rs)");
+                self.program_update_status = ProgramUpdateStatus::NotConfigured;
+            }
+            Ok(ProgramUpdateStatus::UpToDate) => {
+                self.log(format!("Программа актуальна: v{}", ProgramUpdater::current_version()));
+                self.program_update_status = ProgramUpdateStatus::UpToDate;
+            }
+            Ok(ProgramUpdateStatus::Available(info)) => {
+                self.log(format!(
+                    "Доступно обновление программы: {} (сейчас v{})",
+                    info.version, info.current_version
+                ));
+                self.program_update_status = ProgramUpdateStatus::Available(info);
+            }
+            Ok(other) => {
+                self.program_update_status = other;
+            }
+            Err(e) => {
+                self.log(format!("Ошибка проверки обновлений программы: {}", e));
+                self.program_update_status = ProgramUpdateStatus::Error(e);
+            }
+        }
+        self.set_loading(false, "");
+    }
+
+    /// Download + verify + swap the running exe; the caller relaunches.
+    pub fn apply_program_update(&mut self) -> Result<(), String> {
+        let ProgramUpdateStatus::Available(info) = self.program_update_status.clone() else {
+            return Err("Нет доступного обновления программы".to_string());
+        };
+        self.log(format!("Установка обновления программы v{}...", info.version));
+        ProgramUpdater.apply(&info)?;
+        self.log("Исполняемый файл заменён — перезапуск...");
+        Ok(())
     }
 
     /// Check for updates of zapret
