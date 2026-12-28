@@ -61,6 +61,18 @@ fn main() {
     copy_missing_tree(&zapret_dir.join("lists"), &target_dir.join("lists"));
     copy_missing_tree(&zapret_dir.join("utils"), &target_dir.join("utils"));
 
+    // Seed version.txt with the bundled zapret release (zapret/version.txt records
+    // which flowseal release the bin/lua in zapret/ came from). Copy-if-missing:
+    // the binary updater rewrites the staged copy on install, and that newer value
+    // must survive rebuilds.
+    let version_src = zapret_dir.join("version.txt");
+    let version_dst = target_dir.join("version.txt");
+    if version_src.is_file() && !version_dst.exists() {
+        if fs::copy(&version_src, &version_dst).is_ok() {
+            println!("cargo:warning=Seeded version.txt");
+        }
+    }
+
     // Copy strategy scripts: every *.bat except service*.bat, mirroring the
     // original's strategy picker (service.bat parses the winws2 command lines
     // from these files at runtime; the GUI does the same)

@@ -24,7 +24,29 @@
 - Права администратора — для установки/остановки службы и замены бинарников
 - Rust (актуальный stable, MSVC-тулчейн) — только для сборки
 
-## Установка и запуск
+## Установка
+
+### Готовый установщик (рекомендуется)
+
+`setup.exe` (self-extracting, формат `RNWINSETUP_V1` от [rune-update](https://github.com/anomalyco/rune/tree/fe9b5cf/crates/rune-update))
+становит приложение в `%LOCALAPPDATA%\Programs\Zapret GUI` **вместе с бинарниками zapret** —
+самодостаточная установка без ручных шагов:
+
+- ярлык в Пуске и запись в «Приложения и компоненты» (удаление — оттуда же, приложение
+  само и есть свой деинсталлятор: `--uninstall`);
+- настройки живут в `%APPDATA%\Zapret GUI` — переустановка и обновления их не трогают;
+- URL-схема `zapret-gui://` и identity toast-уведомлений регистрируются при установке.
+
+Сборка установщика (нужен установленный [`rune`](https://github.com/anomalyco/rune) CLI):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\make-setup.ps1          # release
+powershell -ExecutionPolicy Bypass -File tools\make-setup.ps1 -Debug   # debug-бинарник
+```
+
+Готовый файл — `target\release\bundle\zapret-gui-windows-x86_64-setup.exe`.
+
+### Из исходников
 
 1. **Положите бинарники zapret в каталог `zapret/`** — они не коммитятся в git. Скачайте релиз
    [flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube/releases/latest)
@@ -38,10 +60,10 @@
    `build.rs` копирует `bin/`, `lua/`, `lists/`, `utils/` и все `general*.bat` рядом с исполняемым
    файлом — `target\release\zapret-gui.exe` становится самодостаточным каталогом (zapret root).
 3. Запустите `target\release\zapret-gui.exe`.
-4. При первом запуске нажмите **«Повысить права»** в titlebar (UAC) — без администратора служба
-   не установится и не перезапустится.
 
-Стратегии, статусы и диагностика работают и без администратора; Elevated-режим нужен для службы.
+При первом запуске нажмите **«Повысить права»** в titlebar (UAC) — без администратора служба
+не установится и не перезапустится. Стратегии, статусы и диагностика работают и без
+администратора; Elevated-режим нужен для службы.
 
 ## Горячие клавиши
 

@@ -70,6 +70,13 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# Size: the rune stack with default features is heavy; thin LTO + single CGU
+# trims the release exe (and setup.exe payload) without the risk of feature-
+# trimming rune's defaults (a known backdrop-blur regression guards that).
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
 # `rune bundle` defaults (rune.toml-style metadata; CLI flags override).
 # Resources (bin/, lua/, lists/, utils/, *.bat next to the exe) are passed at
 # bundle time — see tools/make-setup.ps1.
