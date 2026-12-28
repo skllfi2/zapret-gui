@@ -4,6 +4,7 @@
 //! for better testability and maintainability.
 
 use crate::app::{AppState, Section, EditingList, open_url_in_browser, zapret_root};
+use crate::testing::TestKind;
 use crate::updater::ProgramUpdateStatus;
 use crate::zapret::settings::{GameFilterMode, YoutubeWsMode};
 use rune::{ChromeInsets, Color, El, ScrollSpec, Tx, col, el, icon, row, text, text_input, TextStyle};
@@ -514,9 +515,9 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
     let update_ipset_btn = action_btn("update-ipset", "Обновить IPSet", ButtonTone::Neutral, |s: &mut AppState| s.update_ipset_list());
     let update_hosts_btn = action_btn("update-hosts", "Обновить hosts", ButtonTone::Neutral, |s: &mut AppState| s.update_hosts_file());
 
-    // P2 actions (YouTube WS moved to the filters section as a mode picker)
+    // P2 actions (YouTube WS moved to the filters section as a mode picker;
+    // the tests moved to the «Проверка стратегий» section below)
     let replace_fakes_btn = action_btn("replace-fakes", "Заменить фейки", ButtonTone::Neutral, |s: &mut AppState| s.replace_active_fakes());
-    let run_tests_btn = action_btn("run-tests", "Запустить тесты", ButtonTone::Neutral, |s: &mut AppState| s.run_tests());
 
     // Update status display
     let update_status_display = if s.update_status.is_empty() {
@@ -692,8 +693,14 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
                 .build(p),
         );
 
+    // The strategy test panel (native port of the original's interactive
+    // utils/test zapret.ps1): pickers, run state, live output, report.
+    let tests_panel = build_strategy_tests_panel(s, p, t);
+
     col()
         .gap(16.0)
+        .child(build_loading_indicator(s, t))
+        .child(build_error_message(s, p, t))
         .child(program_section.build(p))
         .child(filters_section.build(p))
         .child(build_binary_updates_section(s, p, t))
@@ -715,12 +722,8 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
         )
         .child(auto_update_switch)
         .child(update_status_display)
-        .child(
-            row()
-                .gap(12.0)
-                .child(replace_fakes_btn)
-                .child(run_tests_btn)
-        )
+        .child(replace_fakes_btn)
+        .child(tests_panel)
         .child(logs_section.build(p))
         .child(
             row()
@@ -730,6 +733,146 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
         )
         .child(logs_display)
 }
+
+/// The strategy test panel: test-kind and scope pickers, the run's status
+/// line, start/cancel buttons, and the live output / finished report. The
+/// native port of the original's interactive `utils/test zapret.ps1` menus —
+/// the service and the app's own strategy are switched off for the run and
+/// restored after it (see `AppState::start_strategy_tests`).
+fn build_strategy_tests_panel(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
+    let kind_segmented = Segmented::new(
+        "test-kind",
+        &[TestKind::Standard.label(), TestKind::Dpi.label()],
+        Some(s.test_kind.index()),
+    )
+    .on_pick(|s: &mut AppState, index, tx: &mut Tx| {
+        s.test_kind = TestKind::from_index(index);
+        tx.instant();
+    })
+    .build(p);
+
+    let scope_segmented = Segmented::new(
+        "test-scope",
+        &["Все стратегии", "Выбранная стратегия"],
+        Some(s.test_scope as usize),
+    )
+    .on_pick(|s: &mut AppState, index, tx: &mut Tx| {
+        s.test_scope = index as u8;
+        tx.instant();
+    })
+    .build(p);
+
+    // Status: the live progress line while running, the report summary after,
+    // an idle hint before the first run.
+    let status_desc = if s.test_running {
+        match &s.test_progress {
+            Some(progress) => format!(
+                "[{}/{}] {} — {}",
+                progress.index, progress.total, progress.config, progress.stage
+            ),
+            None => "Запуск...".to_string(),
+        }
+    } else if let Some(report) = &s.test_report {
+        let path = report
+            .report_path
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "не сохранён".to_string());
+        format!(
+            "Проверено {} из {} конфигураций (целей: {}). Лучшая стратегия: {}. Отчёт: {}",
+            report.tested_configs,
+            report.selected_configs,
+            report.targets_count,
+            report.best_strategy.as_deref().unwrap_or("нет"),
+            path
+        )
+    } else {
+        "Тесты не запускались. Служба и активная стратегия на время теста останавливаются и запускаются обратно".to_string()
+    };
+
+    let tests_section = SettingsSection::new("strategy-tests", "Проверка стратегий")
+        .row(
+            SettingsRow::new("test-kind-row", "Тип теста")
+                .description("Стандартные: HTTP/1.1 + TLS 1.2/1.3 + ping по целям из utils/targets.txt. DPI: замер «freeze» на 16-20 КБ по suite dpi-checkers")
+                .control(kind_segmented)
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("test-scope-row", "Конфигурации")
+                .description("Все general*.bat рядом с приложением, или только выбранная на странице «Стратегии»")
+                .control(scope_segmented)
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("test-status-row", "Статус")
+                .description(status_desc)
+                .build(p),
+        );
+
+    let start_btn = Button::new("Запустить тесты")
+        .tone(ButtonTone::Primary)
+        .key("start-strategy-tests")
+        .disabled(s.test_running)
+        .help("Прогнать тесты по конфигурациям (несколько минут; отмена доступна)")
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+            // Refusals (no admin rights, no configs) surface as a toast right
+            // where the user clicked — the settings page's error callout sits
+            // at the top of the scroll, out of sight from the panel.
+            if let Err(e) = s.start_strategy_tests() {
+                s.toasts
+                    .push(Toast::danger("Тесты не запущены").description(e), tx);
+            }
+            tx.instant();
+        })
+        .build(p);
+
+    let cancel_btn = Button::new("Отменить")
+        .tone(ButtonTone::Danger)
+        .key("cancel-strategy-tests")
+        .disabled(!s.test_running)
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+            s.cancel_strategy_tests();
+            tx.instant();
+        })
+        .build(p);
+
+    // Live output while running; the full report text once finished.
+    let display_text = match &s.test_report {
+        Some(report) => report.report_text.clone(),
+        None => s.test_output.clone(),
+    };
+    let display = if display_text.is_empty() {
+        el().key("no-tests-display")
+    } else {
+        col()
+            .key("strategy-tests-display")
+            .w_full()
+            .h(220.0)
+            .fill(t.bg)
+            .radius(6.0)
+            .px(12.0)
+            .py(8.0)
+            .scroll(ScrollSpec::default())
+            .child(
+                text(&display_text)
+                    .font(type_::BODY)
+                    .color(t.text)
+                    .wrap()
+            )
+    };
+
+    col()
+        .gap(16.0)
+        .child(tests_section.build(p))
+        .child(
+            row()
+                .gap(12.0)
+                .child(start_btn)
+                .child(cancel_btn)
+        )
+        .child(display)
+}
+
 /// Build the diagnostics section view
 pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
     let run_diagnostics_btn = Button::new("Запустить диагностику")

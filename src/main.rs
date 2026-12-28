@@ -54,13 +54,17 @@ fn main() {
         }
     }
 
-    // Per-frame poll: expire toasts + tick confirm-button state
+    // Per-frame poll: expire toasts + tick confirm-button state + drain the
+    // strategy-test worker's progress events (non-blocking)
     fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         let mut changed = false;
         if s.toasts.tick(now, tx) {
             changed = true;
         }
         if s.remove_state.tick(now) {
+            changed = true;
+        }
+        if s.drain_test_events() {
             changed = true;
         }
         changed

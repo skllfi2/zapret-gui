@@ -28,24 +28,21 @@ mod tests {
     #[test]
     fn test_section_navigation() {
         let mut state = AppState::new();
-        
-        // Default section should be Service
-        assert_eq!(state.active_section, Section::Service);
-        
-        // Change to Strategies
-        state.active_section = Section::Strategies;
-        assert_eq!(state.active_section, Section::Strategies);
-        
-        // Change to Settings
-        state.active_section = Section::Settings;
-        assert_eq!(state.active_section, Section::Settings);
-        
-        // Change to Diagnostics
-        state.active_section = Section::Diagnostics;
-        assert_eq!(state.active_section, Section::Diagnostics);
-        
-        // The old standalone Logs section is gone — the journal lives inside
-        // Settings now, so there is no Section::Logs to navigate to.
+
+        // The initial section may come from persisted settings (%APPDATA%), so
+        // only the switching itself is asserted — every section must be
+        // reachable. (The old standalone Logs section is gone: the journal
+        // lives inside Settings now.)
+        for section in [
+            Section::Service,
+            Section::Strategies,
+            Section::Settings,
+            Section::Diagnostics,
+            Section::About,
+        ] {
+            state.active_section = section;
+            assert_eq!(state.active_section, section);
+        }
     }
 
     #[test]

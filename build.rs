@@ -73,15 +73,16 @@ fn main() {
         }
     }
 
-    // Copy strategy scripts: every *.bat except service*.bat, mirroring the
-    // original's strategy picker (service.bat parses the winws2 command lines
-    // from these files at runtime; the GUI does the same)
+    // Copy every *.bat next to the exe: the strategy picker skips service*.bat
+    // when enumerating (strategy.rs), but service.bat itself is runtime — the
+    // strategy bats `call service.bat` for status/updates/game-filter/YT-WS/
+    // user-lists loading, and the test suite runs the bats via `cmd /c`.
     if let Ok(entries) = fs::read_dir(zapret_dir) {
         for entry in entries.flatten() {
             let src = entry.path();
             if let Some(name) = src.file_name().and_then(|n| n.to_str()) {
                 let lower = name.to_lowercase();
-                if src.is_file() && lower.ends_with(".bat") && !lower.starts_with("service") {
+                if src.is_file() && lower.ends_with(".bat") {
                     if fs::copy(&src, target_dir.join(name)).is_ok() {
                         println!("cargo:warning=Copied {}", name);
                     }

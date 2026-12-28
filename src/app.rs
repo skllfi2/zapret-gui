@@ -1,5 +1,7 @@
 use std::process::{Child, Command};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use rune::TextEdit;
 use anomaly_rune_ui::{ToastHost, ConfirmState, PaletteState, SidebarState, ShellStyle};
@@ -256,6 +258,31 @@ pub struct AppState {
     pub os_info: String,
     // About page: zapret binaries version (version.txt next to the exe), read at start
     pub zapret_version: Option<String>,
+    // Strategy test suite (native port of the original's utils/test zapret.ps1):
+    // kind/scope for the Settings pickers, run state, the worker's event channel,
+    // and the cancel flag shared with the worker thread.
+    pub test_kind: crate::testing::TestKind,
+    /// 0 = all strategies, 1 = the selected one (Settings segmented index).
+    pub test_scope: u8,
+    pub test_running: bool,
+    pub test_progress: Option<crate::testing::TestProgress>,
+    pub test_report: Option<crate::testing::TestRunReport>,
+    /// Live worker output (progress lines), shown while the run streams.
+    pub test_output: String,
+    pub test_cancel: Arc<AtomicBool>,
+    pub test_progress_rx: Option<std::sync::mpsc::Receiver<crate::testing::TestEvent>>,
+    /// Service/strategy state to restore once the test pass finishes (the
+    /// original requires the service removed; the GUI stops it for the run).
+    pub test_restore: Option<TestRestore>,
+}
+
+/// What the test runner switched off before a pass, to switch back after it.
+#[derive(Debug, Clone, Default)]
+pub struct TestRestore {
+    /// The zapret service was running — restart it after the tests.
+    pub service: bool,
+    /// The app's own strategy process was running — restart it after the tests.
+    pub strategy: Option<String>,
 }
 
 impl AppState {
@@ -1494,49 +1521,194 @@ impl AppState {
         }
     }
 
-    // ==================== P2: Run Tests ====================
+    // ==================== Strategy test suite ====================
 
-    /// Run configuration tests via PowerShell
-    pub fn run_tests(&mut self) {
-        self.logs.push("Running configuration tests...".to_string());
-        self.update_status = "Running tests...".to_string();
+    /// Start the strategy test pass (the native port of the original's
+    /// `utils/test zapret.ps1`) on a worker thread. The zapret service and the
+    /// app's own strategy process are stopped for the duration — the original
+    /// requires the service removed; stopping it is the gentler equivalent —
+    /// and both are restored when the pass finishes. Progress arrives through
+    /// `drain_test_events`, called from the frame poll.
+    pub fn start_strategy_tests(&mut self) -> Result<(), String> {
+        if self.test_running {
+            return Ok(());
+        }
 
-        let test_script = match std::env::current_exe() {
-            Ok(exe) => exe.parent().map(|p| p.join("utils").join("test zapret.ps1")),
-            Err(_) => None,
+        // The original refuses without admin rights ("Run as Administrator to
+        // execute tests"): stopping the service and killing its winws2 (a
+        // SYSTEM process) both need elevation, and a half-stopped run would
+        // leave two conflicting captures.
+        if !self.is_admin {
+            let msg = "Для тестирования стратегий нужны права администратора — нажмите «Повысить права» в titlebar и запустите тесты снова".to_string();
+            self.set_error(&msg);
+            return Err(msg);
+        }
+
+        // The configs under test: everything, or just the selected strategy.
+        let configs: Vec<Strategy> = if self.test_scope == 1 {
+            match self.selected_strategy.clone() {
+                Some(name) => self
+                    .strategies
+                    .iter()
+                    .filter(|s| s.name == name)
+                    .cloned()
+                    .collect(),
+                None => Vec::new(),
+            }
+        } else {
+            self.strategies.clone()
         };
+        if configs.is_empty() {
+            let msg = if self.test_scope == 1 {
+                "Сначала выберите стратегию на странице «Стратегии»".to_string()
+            } else {
+                "Стратегии не найдены — *.bat должны лежать рядом с приложением".to_string()
+            };
+            self.set_error(&msg);
+            return Err(msg);
+        }
 
-        match test_script {
-            Some(script) if script.exists() => {
-                let mut cmd = std::process::Command::new("powershell");
-                
-                #[cfg(windows)]
-                cmd.creation_flags(CREATE_NO_WINDOW);
-                
-                match cmd
-                    .args(&["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-                    .arg(&script)
-                    .spawn()
-                {
-                    Ok(_child) => {
-                        // The script runs for minutes (network DPI checks) and ends
-                        // with a keypress wait — never block the UI on it. The
-                        // original opens it in its own window; we spawn it detached
-                        // (no console window) and point at the results folder.
-                        self.update_status =
-                            "Тесты запущены — результаты в utils/test results".to_string();
-                        self.logs.push(self.update_status.clone());
-                    }
-                    Err(e) => {
-                        self.update_status = format!("Failed to run tests: {}", e);
-                        self.logs.push(self.update_status.clone());
-                    }
+        // Switch the service and the app's own strategy off for the run (the
+        // tests launch winws2 per config; two instances would conflict).
+        let mut restore = TestRestore::default();
+        if self.service_running {
+            let _ = self.stop_service();
+            restore.service = true;
+        }
+        if self.process.is_some() {
+            if let Some(name) = self.active_strategy.clone() {
+                restore.strategy = Some(name);
+            }
+            let _ = self.stop_strategy();
+        }
+        self.test_restore = Some(restore);
+
+        self.test_cancel.store(false, Ordering::SeqCst);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let cancel = Arc::clone(&self.test_cancel);
+        let root = zapret_root();
+        let kind = self.test_kind;
+        let os_info = self.os_info.clone();
+        let config_count = configs.len();
+        std::thread::spawn(move || {
+            crate::testing::run_tests(kind, configs, root, os_info, cancel, tx);
+        });
+
+        self.test_progress_rx = Some(rx);
+        self.test_running = true;
+        self.test_progress = None;
+        self.test_report = None;
+        self.test_output = format!(
+            "Запуск тестов ({}), конфигураций: {}...",
+            kind.label(),
+            config_count
+        );
+        self.logs.push(self.test_output.clone());
+        Ok(())
+    }
+
+    /// Ask the running test pass to stop (checked between configs and targets).
+    pub fn cancel_strategy_tests(&mut self) {
+        if self.test_running {
+            self.test_cancel.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Drain the worker's event channel (called from the frame poll): update
+    /// the progress line, the live output, and finish the run — restoring the
+    /// service and strategy the pass switched off — on `Finished`/`Failed`.
+    /// Returns true when the view must redraw.
+    pub fn drain_test_events(&mut self) -> bool {
+        let Some(rx) = self.test_progress_rx.take() else {
+            return false;
+        };
+        let mut changed = false;
+        let mut terminal: Option<Result<crate::testing::TestRunReport, String>> = None;
+        let mut disconnected = false;
+        loop {
+            match rx.try_recv() {
+                Ok(crate::testing::TestEvent::Progress(progress)) => {
+                    self.test_progress = Some(progress);
+                    changed = true;
+                }
+                Ok(crate::testing::TestEvent::Log(line)) => {
+                    self.test_output.push('\n');
+                    self.test_output.push_str(&line);
+                    self.logs.push(line);
+                    changed = true;
+                }
+                Ok(crate::testing::TestEvent::Finished(report)) => {
+                    terminal = Some(Ok(report));
+                    changed = true;
+                }
+                Ok(crate::testing::TestEvent::Failed(e)) => {
+                    terminal = Some(Err(e));
+                    changed = true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    disconnected = true;
+                    break;
                 }
             }
-            _ => {
-                self.update_status = "Test script not found".to_string();
-                self.logs.push(self.update_status.clone());
+        }
+
+        match terminal {
+            Some(Ok(report)) => {
+                self.test_running = false;
+                self.test_report = Some(report.clone());
+                let path = report
+                    .report_path
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "не сохранён".to_string());
+                let line = format!(
+                    "Тесты завершены: проверено {}, лучшая стратегия: {}, отчёт: {}",
+                    report.tested_configs,
+                    report.best_strategy.as_deref().unwrap_or("нет"),
+                    path
+                );
+                self.test_output.push('\n');
+                self.test_output.push_str(&line);
+                self.logs.push(line);
+                self.restore_after_tests();
             }
+            Some(Err(e)) => {
+                self.test_running = false;
+                self.test_output.push('\n');
+                self.test_output.push_str(&format!("Ошибка тестов: {}", e));
+                self.set_error(&e);
+                self.restore_after_tests();
+            }
+            None if disconnected => {
+                // The worker died without a terminal event (a panic): surface it.
+                self.test_running = false;
+                let msg = "Поток тестов завершился неожиданно — без отчёта".to_string();
+                self.test_output.push('\n');
+                self.test_output.push_str(&msg);
+                self.set_error(&msg);
+                self.restore_after_tests();
+            }
+            None => {
+                // Still running with no new events: keep the channel for the
+                // next poll.
+                self.test_progress_rx = Some(rx);
+            }
+        }
+        changed
+    }
+
+    /// Put back what the test pass switched off: the zapret service and the
+    /// app's own strategy process (best effort — statuses refresh after).
+    fn restore_after_tests(&mut self) {
+        if let Some(restore) = self.test_restore.take() {
+            if restore.service {
+                let _ = self.start_service();
+            }
+            if let Some(name) = restore.strategy {
+                let _ = self.start_strategy(&name);
+            }
+            self.check_service_status();
         }
     }
 }
