@@ -4,13 +4,13 @@
 //! for better testability and maintainability.
 
 use crate::app::{AppState, Section, EditingList};
-use rune::{ChromeInsets, Color, El, ScrollSpec, Tx, col, el, row, text, text_input, TextStyle};
+use rune::{ChromeInsets, Color, El, ScrollSpec, Tx, col, el, icon, row, text, text_input, TextStyle};
 use rune::tok::type_;
 use anomaly_rune_ui::{
     Paint, SettingsSection, SettingsRow, StatusPill, Tone, Toast, ConfirmButton, Callout,
     ModalPanel, ModalSheet, ModalWidth, ScrimBounds, AboutPane,
     Channel, CommandPalette, PaletteItem, NavItem, SettingsShell, Segmented,
-    Button, ButtonTone, ButtonSize,
+    Button, ButtonTone, ButtonSize, SIDEBAR_SPRING, SurfaceLevel,
 };
 use rune_kit::{Switch, WindowTitlebar};
 use rune_theme_opencode::icons;
@@ -850,27 +850,92 @@ pub const TITLEBAR_H: f32 = 44.0;
 /// `bg_deep`; the app name + version sit at the leading position (14 pt in, as Desktop's
 /// Windows row); the bare stretch moves the window. `window_drag_thresholded` keeps a
 /// slight miss near the caption buttons from grabbing the window at once.
-pub fn build_titlebar_band(p: Paint, insets: ChromeInsets) -> El {
-    WindowTitlebar::from_insets(insets)
-        .key("titlebar")
-        .leading(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(
-                    text("⚡ Zapret GUI")
-                        .font(p.k.ty.ui_medium)
-                        .color(p.k.c.text_base)
-                )
-                .child(
-                    text(format!("v{}", env!("CARGO_PKG_VERSION")))
-                        .font(p.k.ty.small)
-                        .color(p.k.c.text_muted)
-                )
+pub fn build_titlebar_band(p: Paint, insets: ChromeInsets, sidebar_open: bool) -> El {
+    let name_row = row()
+        .gap(8.0)
+        .center_y()
+        .child(
+            text("⚡ Zapret GUI")
+                .font(p.k.ty.ui_medium)
+                .color(p.k.c.text_base)
         )
+        .child(
+            text(format!("v{}", env!("CARGO_PKG_VERSION")))
+                .font(p.k.ty.small)
+                .color(p.k.c.text_muted)
+        );
+    let mut bar = WindowTitlebar::from_insets(insets).key("titlebar");
+    // Sidebar collapse lives in the titlebar — OpenCode Desktop's Windows row keeps
+    // its sidebar toggle in it (leftmost leading item). Compact mode has no sidebar
+    // to collapse, so the button is skipped there. The shell's own floating toggle
+    // is masked out — see build_sidebar_toggle_mask.
+    if !p.layout.compact_nav {
+        bar = bar.leading(sidebar_toggle_button(p, sidebar_open));
+    }
+    bar.leading(name_row)
         .build(&p.k)
         .role("group")
         .window_drag_thresholded()
+}
+
+/// The titlebar's sidebar-collapse button (OpenCode Desktop keeps its sidebar toggle
+/// in the titlebar row on Windows). Same glyphs as the shell's own toggle:
+/// LAYOUT_LEFT_FULL while open ("hide"), LAYOUT_LEFT while collapsed ("show").
+fn sidebar_toggle_button(p: Paint, open: bool) -> El {
+    let c = &p.k.c;
+    row()
+        .key("sidebar-toggle")
+        .role("button")
+        .label(if open { "Скрыть сайдбар" } else { "Показать сайдбар" })
+        .size(36.0, 28.0)
+        .radius(6.0)
+        .center()
+        .hover(c.hover)
+        .press(c.pressed)
+        .focusable(true)
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            s.sidebar.toggle();
+            tx.instant();
+        })
+        .child(
+            icon(
+                if open { &icons::LAYOUT_LEFT_FULL } else { &icons::LAYOUT_LEFT },
+                16.0,
+            )
+            .color(c.icon_muted)
+            .a11y_hidden(),
+        )
+}
+
+/// Masks the shell's internal floating sidebar toggle. The pinned anomaly-rune-ui
+/// (c173ff5) adds it unconditionally via `SettingsShell::sidebar` and `sidebar::toggle`
+/// is `pub(crate)` — the only way to move the control into the titlebar is to cover its
+/// resting spot: an opaque patch in the colour behind it (the shell ground `bg_deep`
+/// while the sidebar is open, the floating panel's surface when collapsed), riding the
+/// same spring so the two travel together. Geometry constants pinned to c173ff5:
+/// TOGGLE=28, TOGGLE_TOP=PANEL_INSET(8)+(HEADER_H(48)-28)/2=18,
+/// COLLAPSED_X=18+(85+16-18+32)-4-28=101, FloatingPanel sidebar_px.1=EDGE=2,
+/// ground(FloatingPanel)=bg_deep. The 2 pt pad covers the toggle's 2 pt focus ring.
+pub fn build_sidebar_toggle_mask(s: &AppState, p: Paint) -> El {
+    if p.layout.compact_nav {
+        return el().key("no-sidebar-mask");
+    }
+    const TOGGLE: f32 = 28.0;
+    const TOGGLE_TOP: f32 = 18.0;
+    const COLLAPSED_X: f32 = 101.0;
+    const OPEN_RIGHT_INSET: f32 = 2.0;
+    const PAD: f32 = 2.0;
+    let (x, fill) = if s.sidebar.open {
+        (s.sidebar.width - OPEN_RIGHT_INSET - TOGGLE, p.k.c.bg_deep)
+    } else {
+        (COLLAPSED_X, SurfaceLevel::Panel.fill(p))
+    };
+    el().key("sidebar-toggle-mask")
+        .absolute(x - PAD, TOGGLE_TOP - PAD)
+        .size(TOGGLE + 2.0 * PAD, TOGGLE + 2.0 * PAD)
+        .fill(fill)
+        .motion(SIDEBAR_SPRING)
+        .a11y_hidden()
 }
 
 /// Build the full settings shell (sidebar + pane header + body) replacing the

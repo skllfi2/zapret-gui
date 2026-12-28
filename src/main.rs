@@ -131,12 +131,17 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
     // Titlebar band in OpenCode Desktop's style (44pt, bg_deep, WindowTitlebar):
     // Rune draws the caption buttons over its trailing edge; from_insets reserves
-    // room for them and the band's height follows the declared titlebar.
-    let band = views::build_titlebar_band(p, cx.chrome_insets());
+    // room for them and the band's height follows the declared titlebar. The
+    // sidebar-collapse toggle lives in it (OpenCode's Windows row keeps it there).
+    let band = views::build_titlebar_band(p, cx.chrome_insets(), s.sidebar.open);
 
-    // Settings shell under the band: the slot grows into the remaining height.
+    // Settings shell under the band: the slot grows into the remaining height and
+    // carries the mask over the shell's own floating sidebar toggle — that control
+    // moved to the titlebar, and the pinned anomaly-rune-ui can't suppress it via API.
     let shell = views::build_settings_shell(s, p, t);
-    let shell_slot = col().key("shell-slot").w_full().grow(1.0).min_h(0.0).child(shell);
+    let shell_slot = col().key("shell-slot").w_full().grow(1.0).min_h(0.0)
+        .child(shell)
+        .child(views::build_sidebar_toggle_mask(s, p));
 
     let window = col().key("window-root").w_full().h_full().child(band).child(shell_slot);
 
