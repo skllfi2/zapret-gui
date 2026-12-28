@@ -914,7 +914,7 @@ pub fn mount_command_palette(s: &AppState, p: Paint, layer: &mut Vec<El>) {
 
 
 /// Build the about section view (AboutPane + status)
-pub fn build_about_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
+pub fn build_about_section(s: &AppState, p: Paint) -> El {
     let version = env!("CARGO_PKG_VERSION");
     let app_name = "Zapret GUI";
 
@@ -1081,7 +1081,7 @@ pub fn build_settings_shell(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
         Section::Settings => build_settings_section(s, p, t),
         Section::Diagnostics => build_diagnostics_section(s, p, t),
         Section::Logs => build_logs_section(s, p, t),
-        Section::About => build_about_section(s, p, t),
+        Section::About => build_about_section(s, p),
     };
 
     // Navigation items with proper icons
