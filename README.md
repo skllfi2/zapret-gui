@@ -1,109 +1,109 @@
+# Zapret GUI
 
-# zapret-discord-youtube GUI (Rune)
+Нативное Windows-приложение на **Rust + [Rune](https://github.com/anomalyco/rune) + [anomaly-rune-ui](https://github.com/anomalyco/anomaly-rune-ui) + windows-rs** — графическая оболочка для обхода DPI-блокировок на базе [zapret](https://github.com/bol-van/zapret) (сборка бинарников: [flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube)).
 
-Нативное Windows-приложение на **Rune + anomaly-rune-ui + windows-rs**, которое управляет
-обходом блокировок Discord/YouTube/Telegram из репозитория
-[flowseal/zapret-discord-youtube](https://github.com/flowseal/zapret-discord-youtube).
+![Zapret GUI](docs/screenshot.png)
+
+Интерфейс повторяет стиль OpenCode Desktop: titlebar с кнопками окна и правами администратора, сайдбар с закреплёнными внизу «Настройками» и «О программе», тёмная и светлая темы.
+
+## Возможности
+
+- **Служба zapret** — установка/переустановка/удаление, запуск/остановка, живой статус (пилюля на строке «Служба»).
+- **Права администратора** — индикатор и кнопка мгновенного повышения (UAC) прямо в titlebar.
+- **Стратегии обхода** — все `general*.bat` из каталога приложения (24 штуки) с **реальным парсингом командной строки winws2** (подстановки Game Filter и YouTube WS, как в оригинальном `service.bat`); поиск по имени, панель с фактической командой выбранной стратегии, запуск/остановка, чтение стратегии из реестра.
+- **Фильтры и режимы** — Game Filter (Выкл/TCP/UDP/TCP+UDP), IPSet-фильтр, профиль YouTube WebSocket (Выкл/ws-fake/ws-disorder/ws-disorder2) — выбор из оригинальных меню `service.bat`.
+- **Диагностика** — 18 проверок только для чтения (BFE, прокси, TCP timestamps, Adguard, Killer, Intel, Check Point, SmartByte, кириллица в пути, OneDrive, WinDivert, VPN, DNS-over-HTTPS, hosts, конфликтующие обходы, кэши Discord) — отчёт без изменений системы; деструктивные очистки оригинала выводятся командами для ручного выполнения.
+- **Списки** — редактирование `list-general.txt`, `list-exclude.txt`, `ipset-all.txt`, обновление hosts и IPSet.
+- **Обновления бинарников** — проверка релизов Flowseal с верификацией SHA256 (digest из GitHub API); перед обновлением служба останавливается, после — перезапускается. Механизм self-update самого GUI готов (репозиторий релизов не опубликован).
+- **Журнал событий** — внутри «Настроек»: очистка, копирование в буфер.
+- **О программе** — сведения о системе (ОС с определением Windows 10/11 по номеру сборки, версии, путь установки), ссылки на проекты, текущий статус.
+
+## Требования
+
+- Windows 10/11 x64
+- Права администратора — для установки/остановки службы и замены бинарников
+- Rust (актуальный stable, MSVC-тулчейн) — только для сборки
+
+## Установка и запуск
+
+1. **Положите бинарники zapret в каталог `zapret/`** — они не коммитятся в git. Скачайте релиз
+   [flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube/releases/latest)
+   и распакуйте `bin/`, `lua/`, списки и `utils/` по инструкции в [`zapret/README.md`](zapret/README.md).
+2. Соберите проект:
+
+   ```powershell
+   cargo build --release
+   ```
+
+   `build.rs` копирует `bin/`, `lua/`, `lists/`, `utils/` и все `general*.bat` рядом с исполняемым
+   файлом — `target\release\zapret-gui.exe` становится самодостаточным каталогом (zapret root).
+3. Запустите `target\release\zapret-gui.exe`.
+4. При первом запуске нажмите **«Повысить права»** в titlebar (UAC) — без администратора служба
+   не установится и не перезапустится.
+
+Стратегии, статусы и диагностика работают и без администратора; Elevated-режим нужен для службы.
+
+## Горячие клавиши
+
+| Комбинация | Действие |
+|------------|----------|
+| `Ctrl+1` | Служба |
+| `Ctrl+2` | Стратегии |
+| `Ctrl+3` / `Ctrl+5` | Настройки (журнал событий — внутри) |
+| `Ctrl+4` | Диагностика |
+| `Ctrl+6` | О программе |
+| `Ctrl+R` | Обновить статусы |
+| `Ctrl+K` | Палитра команд (переходы, действия) |
+| `Ctrl+Alt+T` | Переключить тему (Light/Dark) |
 
 ## Архитектура: обёртка, а не порт
 
-Исходный репозиторий zapret остаётся «источником истины» и используется **как есть**:
-
-- `bin/` — `winws2.exe`, `WinDivert.dll`, `WinDivert64.sys` — берутся без изменений.
-- `lua/` — скрипты стратегий — берутся без изменений.
-- `list-*.txt`, `ipset-*.txt`, `utils/targets.txt` — списки доменов/IP — читаются и пишутся как есть.
-- Логика `service.bat` (Install/Remove/Start/Stop, диагностика, обновление hosts) — вызывается из Rust
-  через `std::process::Command`, не переносится на Rust.
-
-На Rust пишется только GUI-оболочка:
+Репозиторий zapret остаётся «источником истины» и используется **как есть** — бинарники, Lua-скрипты
+и списки не модифицируются. Логика оригинального `service.bat` вызывается через `sc.exe`, `reg.exe`,
+`netsh` и напрямую `winws2.exe`; на Rust написана только GUI-оболочка:
 
 | Модуль | Отвечает за |
 |--------|-------------|
-| `zapret::process` | Запуск `winws2.exe`, перехват stdout/stderr |
-| `zapret::service` | `sc create/delete/query`, установка/удаление службы |
-| `config::lists` | Чтение/запись `list-*-user.txt`, `ipset-*.txt`, hosts |
-| `ui::main_view` | Список стратегий, кнопки Install/Remove/Start/Stop, статус службы |
-| `ui::settings_view` | Редактирование user-листов и hosts |
-| `ui::logs_view` | Логи дочерних процессов |
-| `diagnostics` | Запуск `netsh` / `ipconfig` / `service.bat → Run Diagnostics` |
+| `src/app.rs` | Состояние приложения и вся логика: служба, стратегии, диагностика, обновления, UAC |
+| `src/zapret/process.rs` | Неблокирующий запуск `winws2.exe` с реальными аргументами |
+| `src/zapret/service.rs` | `sc.exe create/delete/query/start/stop` (ошибки sc читаются из stdout) |
+| `src/zapret/strategy.rs` | Перечисление `general*.bat` и парсинг командной строки winws2 (порт picker'а `service.bat`) |
+| `src/zapret/settings.rs` | Game Filter и YouTube WS — оригинальные `utils\*.enabled` |
+| `src/config/` | Пользовательские списки и настройки (персист темы, раздела) |
+| `src/diagnostics.rs` | 18 read-only проверок + чистые парсеры выводимых инструментов |
+| `src/updater.rs` | Обновление бинарников (Flowseal releases, SHA256, version.txt) и GUI self-update |
+| `src/ui/views.rs` | Все экраны: titlebar, SettingsShell, стратегии, настройки, диагностика, «О программе» |
 
-## Стек
-
-- **Rune** — нативный GPU-интерфейс (git-pinned, rev `dev`).
-- **anomaly-rune-ui** — страница настроек, переключатели, модалки, палитра команд.
-- **windows-rs** — Win32 API там, где `Command` недостаточно.
-- **Rust 1.101.0**, MSVC-тулчейн (Windows).
-
-## Состояние реализации
-
-**Этап 1 завершён**: создан скелет проекта с модульной структурой.
-
-### Что реализовано
-
-- ✅ `Cargo.toml` с зависимостями `rune`, `anomaly-rune-ui`, `windows-rs`
-- ✅ `src/main.rs` — точка входа
-- ✅ `src/app.rs` — состояние приложения (`AppState`)
-- ✅ `src/zapret/` — модуль управления zapret:
-  - `process.rs` — `ProcessAdapter` для запуска `winws2.exe`
-  - `service.rs` — `ServiceAdapter` для `sc create/delete/query`
-  - `strategy.rs` — перечисление стратегий (general, ALT, FAKE)
-- ✅ `src/config/lists.rs` — `UserLists` для чтения/записи `list-*.txt`
-- ✅ `src/diagnostics.rs` — запуск `netsh`/`ipconfig`/`service.bat`
-- ✅ `src/ui/` — модули интерфейса (заглушки):
-  - `main_view.rs` — список стратегий, статус службы
-  - `settings_view.rs` — редактирование user-листов
-  - `logs_view.rs` — буфер логов
-  - `components.rs` — переиспользуемые компоненты
-- ✅ `build.rs` — копирование `bin/` и `lua/` из `zapret/` в output
-- ✅ `zapret/README.md` — инструкция по заполнению бинарниками
-
-### Следующие этапы
-
-✅ **Этап 2 завершён**: интеграция Rune UI с `anomaly-rune-ui`.
-
-Создано базовое окно (800x600) с секциями:
-- Статус службы (установлена/запущена) с переключателем
-- Права администратора
-- Активная стратегия
-
-3. **Подключение `ProcessAdapter`** — реально запускать `winws2.exe` и перехватывать вывод
-4. **Подключение `ServiceAdapter`** — реально устанавливать/удалять службу через `sc.exe`
-5. **UI: главная панель** — список стратегий, кнопки Install/Remove/Start/Stop, индикатор статуса
-6. **UI: логи** — перехват stdout/stderr в текстовое поле
-7. **UI: настройки** — редактирование user-листов и hosts
-8. **Диагностика** — кнопка "Run Diagnostics", вывод результатов
-
-### Бинарники zapret
-
-✅ **Установлены** из релиза [flowseal/zapret-discord-youtube 2.0.0](https://github.com/Flowseal/zapret-discord-youtube/releases/tag/2.0.0):
+## Структура репозитория
 
 ```
-zapret/
-├── bin/
-│   ├── winws2.exe (657 KB)
-│   ├── WinDivert.dll (47 KB)
-│   ├── WinDivert64.sys (94 KB)
-│   ├── cygwin1.dll
-│   └── *.bin (fake packets для стратегий)
-├── lua/
-│   ├── zapret-lib.lua (96 KB)
-│   ├── zapret-antidpi.lua (53 KB)
-│   └── *.lua (остальные скрипты)
-├── lists/
-│   ├── list-general.txt
-│   ├── list-exclude.txt
-│   ├── ipset-all.txt
-│   └── ipset-exclude.txt
-├── utils/
-├── general.bat
-├── service.bat
-└── general (ALT).bat, general (FAKE TLS AUTO).bat, etc.
+├── src/            # исходники (lib + bin)
+├── tests/          # интеграционные тесты (83 теста суммарно)
+├── build.rs        # копирование бинарников zapret/ рядом с exe
+├── zapret/         # бинарники zapret (в git не попали — см. zapret/README.md)
+├── docs/           # ADR, исследования, сравнение с оригиналом, аудит UI, скриншот
+├── GLOSSARY.md     # глоссарий предметной области
+└── UI_AUDIT.md     # аудит интерфейса
 ```
 
-Файлы добавлены в `.gitignore` и не коммитятся в репозиторий.
+## Разработка
 
-## Откат
+```powershell
+cargo build          # debug-сборка
+cargo test           # 83 теста: lib, app, config, diagnostics, strategy, ui
+```
 
-Все этапы фиксируются коммитами. Если на каком-то этапе нужно вернуться назад —
-`git revert <commit>` или `git checkout <commit> -- <path>`.
+UI-слой — git-pinned ревизии `rune` и `anomaly-rune-ui` (см. `Cargo.toml`); компоненты (SettingsShell,
+NavItem, Segmented, StatusPill, ModalPanel, CommandPalette) берутся из `anomaly-rune-ui` без форков.
 
+## Лицензия
+
+[MIT](LICENSE) — на код GUI. Бинарники zapret и скрипты принадлежат своим проектам
+([bol-van/zapret](https://github.com/bol-van/zapret),
+[Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube)) и в репозиторий не включаются.
+
+## Благодарности
+
+- [bol-van/zapret](https://github.com/bol-van/zapret) — оригинальный обход DPI
+- [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) — готовые сборки winws2/WinDivert
+- [anomalyco/rune](https://github.com/anomalyco/rune) и [anomalyco/anomaly-rune-ui](https://github.com/anomalyco/anomaly-rune-ui) — UI-фреймворк и компоненты

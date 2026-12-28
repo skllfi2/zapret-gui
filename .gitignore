@@ -20,3 +20,11 @@ zapret/lists/
 zapret/lua/
 zapret/utils/
 zapret/*.bat
+
+# Runtime artifacts (created next to the exe)
+zapret-gui-settings.json
+version.txt
+*.old
+
+# Misc agent/build output
+*_output.txt
