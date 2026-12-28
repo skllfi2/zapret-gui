@@ -321,7 +321,7 @@ mod tests {
     #[test]
     fn test_validate_list() {
         let temp_dir = TempDir::new().unwrap();
-        let mut lists = UserLists::new(temp_dir.path().to_path_buf());
+        let lists = UserLists::new(temp_dir.path().to_path_buf());
 
         let valid_content = "example.com\n# comment\n192.168.1.0/24\n";
         assert!(lists.validate_list(valid_content).is_none());
