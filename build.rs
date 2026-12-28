@@ -51,5 +51,45 @@ fn main() {
         }
     }
 
+    // Copy lists/ and utils/ (preserve what's already in place: the app edits
+    // lists and persists the YouTube WS mode there, so only missing files copy)
+    copy_missing_tree(&zapret_dir.join("lists"), &target_dir.join("lists"));
+    copy_missing_tree(&zapret_dir.join("utils"), &target_dir.join("utils"));
+
+    // Copy strategy scripts: every *.bat except service*.bat, mirroring the
+    // original's strategy picker (service.bat parses the winws2 command lines
+    // from these files at runtime; the GUI does the same)
+    if let Ok(entries) = fs::read_dir(zapret_dir) {
+        for entry in entries.flatten() {
+            let src = entry.path();
+            if let Some(name) = src.file_name().and_then(|n| n.to_str()) {
+                let lower = name.to_lowercase();
+                if src.is_file() && lower.ends_with(".bat") && !lower.starts_with("service") {
+                    if fs::copy(&src, target_dir.join(name)).is_ok() {
+                        println!("cargo:warning=Copied {}", name);
+                    }
+                }
+            }
+        }
+    }
+
     println!("cargo:rerun-if-changed=zapret/");
+}
+
+/// Recursively copy files from `src` to `dst`, skipping anything already in `dst`.
+fn copy_missing_tree(src: &Path, dst: &Path) {
+    let Ok(entries) = fs::read_dir(src) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let target = dst.join(&name);
+        if path.is_dir() {
+            fs::create_dir_all(&target).ok();
+            copy_missing_tree(&path, &target);
+        } else if path.is_file() && !target.exists() {
+            if fs::copy(&path, &target).is_ok() {
+                println!("cargo:warning=Copied {}", target.display());
+            }
+        }
+    }
 }
