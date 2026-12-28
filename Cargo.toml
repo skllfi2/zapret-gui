@@ -21,6 +21,11 @@ rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "fe9b5c
 # Anomaly UI layer (git-pinned)
 anomaly-rune-ui = { git = "https://github.com/anomalyco/anomaly-rune-ui", rev = "c173ff532bf40f114d5deabdd90ddb261b7c2934" }
 
+# rune-update: per-user Windows install/uninstall primitives (setup.exe overlay,
+# Apps & features entry, shortcuts, receipts). win-install only — the self-update
+# engine (in-app/net/packaging) stays out until the releases repo is published.
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["win-install"] }
+
 # Windows API bindings
 windows = { version = "0.58", features = [
     "Win32_Foundation",
@@ -64,3 +69,12 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# `rune bundle` defaults (rune.toml-style metadata; CLI flags override).
+# Resources (bin/, lua/, lists/, utils/, *.bat next to the exe) are passed at
+# bundle time — see tools/make-setup.ps1.
+[package.metadata.rune.bundle]
+name = "Zapret GUI"
+id = "io.github.skllfi2.zapret-gui"
+publisher = "ZYD Dev"
+schemes = ["zapret-gui"]

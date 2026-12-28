@@ -261,7 +261,11 @@ pub struct AppState {
 impl AppState {
     pub fn new() -> Self {
         let mut state = Self::default();
-        
+
+        // One-time migration of the pre-installer settings location (next to the
+        // exe) into %APPDATA%\Zapret GUI before loading.
+        UserSettings::migrate_from_legacy();
+
         // Load user settings
         let settings_path = UserSettings::default_path();
         state.settings = UserSettings::load(&settings_path);

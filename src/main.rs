@@ -22,6 +22,11 @@ fn global_toggle_theme(s: &mut AppState, tx: &mut Tx) {
 }
 
 fn main() {
+    // Windows installer/uninstaller dispatch (setup.exe overlay, --install-windows,
+    // --uninstall) before any GUI or storage initialization; normal launches
+    // return immediately (see src/install.rs).
+    zapret_gui::install::run_cli_if_asked();
+
     // Establish DPI awareness BEFORE winit/tao query the monitor scale. tao's
     // EventLoop::new asks for PER_MONITOR_AWARE_V2, but its monitor scale query
     // (GetDpiForMonitor via shcore) is incompatible with V2 contexts: it fails and

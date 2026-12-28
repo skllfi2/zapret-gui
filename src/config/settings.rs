@@ -35,23 +35,57 @@ impl UserSettings {
             .unwrap_or_default()
     }
 
-    /// Save settings to file
+    /// Save settings to file (creating the parent directory when missing)
     pub fn save(&self, path: &Path) -> Result<(), SettingsError> {
         let content = serde_json::to_string_pretty(self)
             .map_err(|e| SettingsError::Serialize(e.to_string()))?;
-        
+
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+
         fs::write(path, content)
             .map_err(|e| SettingsError::Io(e))?;
-        
+
         Ok(())
     }
 
-    /// Get the default settings file path (next to executable)
+    /// The default settings file path: `%APPDATA%\Zapret GUI\zapret-gui-settings.json`.
+    ///
+    /// Preferences live in the user data dir, not next to the exe: the installer
+    /// owns the install root and staged swaps replace it wholesale, so settings
+    /// beside the exe would die on every reinstall or update. Falls back to the
+    /// exe's directory when APPDATA is unavailable.
     pub fn default_path() -> PathBuf {
-        std::env::current_exe()
+        crate::install::data_dir()
+            .map(|dir| dir.join("zapret-gui-settings.json"))
+            .unwrap_or_else(|| {
+                std::env::current_exe()
+                    .ok()
+                    .and_then(|p| p.parent().map(|p| p.join("zapret-gui-settings.json")))
+                    .unwrap_or_else(|| PathBuf::from("zapret-gui-settings.json"))
+            })
+    }
+
+    /// One-time migration of the pre-installer settings location (next to the
+    /// exe) into the data dir. The legacy file is left in place — harmless, and
+    /// a rollback path for older builds.
+    pub fn migrate_from_legacy() {
+        let new_path = UserSettings::default_path();
+        if new_path.exists() {
+            return;
+        }
+        let legacy = std::env::current_exe()
             .ok()
-            .and_then(|p| p.parent().map(|p| p.join("zapret-gui-settings.json")))
-            .unwrap_or_else(|| PathBuf::from("zapret-gui-settings.json"))
+            .and_then(|p| p.parent().map(|p| p.join("zapret-gui-settings.json")));
+        if let Some(legacy) = legacy {
+            if legacy.exists() {
+                if let Some(parent) = new_path.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                let _ = fs::copy(&legacy, &new_path);
+            }
+        }
     }
 
     /// Export settings to a specific file
