@@ -112,13 +112,17 @@ impl DiagnosticsReport {
         } else {
             String::new()
         };
+        // The checks' own durations — the wall-clock started/completed stamps
+        // are whole seconds, and labelling their difference "ms" read "1ms"
+        // for a run that took a second.
+        let duration_ms: u128 = self.checks.iter().map(|c| c.duration_ms).sum();
         format!(
             "Diagnostics completed: {}/{} checks passed, {} failed{}. Duration: {}ms",
             self.passed_checks,
             self.total_checks,
             self.failed_checks,
             warnings,
-            self.completed_at.saturating_sub(self.started_at)
+            duration_ms
         )
     }
 

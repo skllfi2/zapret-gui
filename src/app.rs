@@ -1025,11 +1025,22 @@ impl AppState {
         let update = self.available_updates[index].clone();
         self.set_loading(true, format!("Обновление {}...", update.name));
 
-        // Stop the service before replacing binaries
+        // Stop the service before replacing binaries: overwriting winws2.exe /
+        // WinDivert64.sys while the service runs is unsafe, so a failed stop
+        // aborts — with the admin hint, since a failed stop almost always means
+        // the app simply isn't elevated.
         let was_running = self.service_running;
         if was_running {
             self.log("Остановка службы перед обновлением...");
-            let _ = self.stop_service();
+            if let Err(e) = self.stop_service() {
+                self.set_loading(false, "");
+                let msg = format!(
+                    "Не удалось остановить службу перед обновлением: {} — остановите службу zapret вручную или запустите приложение от имени администратора",
+                    e
+                );
+                self.set_error(&msg);
+                return Err(msg);
+            }
         }
 
         // Take ownership temporarily to avoid borrow issues
@@ -1043,7 +1054,15 @@ impl AppState {
                 Ok(_) => {
                     self.log(format!("Zapret bundle {} установлен", update.name));
                     self.available_updates.remove(index);
-                    self.set_error(format!("Zapret обновлён до {}", update.available_version));
+                    // Success is not an error (the modal's toast says so): log
+                    // the trail, refresh the version cache the About page reads,
+                    // and settle the check status now that the newest bundle is
+                    // in place.
+                    self.log(format!("Zapret обновлён до {}", update.available_version));
+                    self.zapret_version = zapret_binary_version();
+                    if self.available_updates.is_empty() {
+                        self.update_check_status = UpdateCheckStatus::UpToDate;
+                    }
 
                     // Rescan binaries after update
                     if let Some(u) = self.binary_updater.as_mut() {
@@ -1068,7 +1087,14 @@ impl AppState {
         // Restart the service if it was running before the update
         if was_running {
             self.log("Запуск службы после обновления...");
-            let _ = self.start_service();
+            if let Err(e) = self.start_service() {
+                // The binaries are installed; the restart is the part that
+                // failed — say so prominently instead of a bare success.
+                self.set_error(format!(
+                    "Обновление установлено, но служба не запущена: {} — запустите службу zapret или приложение от имени администратора",
+                    e
+                ));
+            }
             self.check_service_status();
         }
 

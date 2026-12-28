@@ -128,10 +128,7 @@ impl ServiceAdapter {
         if result.success {
             Ok(result)
         } else {
-            Err(ServiceError::Sc(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                result.stderr.clone(),
-            )))
+            Err(sc_failure_error(&output))
         }
     }
 
@@ -156,10 +153,7 @@ impl ServiceAdapter {
         if result.success {
             Ok(result)
         } else {
-            Err(ServiceError::Sc(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                result.stderr.clone(),
-            )))
+            Err(sc_failure_error(&output))
         }
     }
 
@@ -278,3 +272,21 @@ impl std::fmt::Display for ServiceError {
 }
 
 impl std::error::Error for ServiceError {}
+
+/// The error text for a failed `sc.exe` call. sc.exe prints its "[SC] …
+/// FAILED …" verdicts to stdout, not stderr — reading only stderr produced
+/// bare "Service control error: " with no cause (e.g. access denied without
+/// admin rights). Take whichever stream carries text, falling back to the
+/// exit code.
+fn sc_failure_error(output: &std::process::Output) -> ServiceError {
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let detail = if !stderr.is_empty() {
+        stderr
+    } else if !stdout.is_empty() {
+        stdout
+    } else {
+        format!("sc.exe завершился с кодом {}", output.status.code().unwrap_or(-1))
+    };
+    ServiceError::Sc(std::io::Error::new(std::io::ErrorKind::Other, detail))
+}
