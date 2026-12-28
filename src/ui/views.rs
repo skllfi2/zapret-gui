@@ -4,6 +4,7 @@
 //! for better testability and maintainability.
 
 use crate::app::{AppState, Section, EditingList};
+use crate::zapret::settings::{GameFilterMode, YoutubeWsMode};
 use rune::{ChromeInsets, Color, El, ScrollSpec, Tx, col, el, icon, row, text, text_input, TextStyle};
 use rune::tok::type_;
 use anomaly_rune_ui::{
@@ -163,42 +164,21 @@ pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El 
         )
 }
 
-/// Build the strategies section view (OpenCode Desktop style Buttons)
+/// Build the strategies section view: the original's strategy picker — every *.bat
+/// in the zapret root as a selectable row (the original numbers them and parses the
+/// chosen file's winws2 command line), then run/stop for the selection.
 pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
-    let start_general_btn = Button::new("Запустить: general")
+    let start_selected_btn = Button::new("Запустить выбранную")
         .tone(ButtonTone::Primary)
-        .key("start-general")
-        .help("Запустить стратегию general (базовая)")
+        .key("start-strategy")
+        .disabled(s.selected_strategy.is_none())
+        .help("Запустить выбранную стратегию (её реальную командную строку winws2)")
         .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
-            match s.start_strategy("general") {
-                Ok(_) => { s.toasts.push(Toast::success("Стратегия general запущена"), tx); }
-                Err(e) => { s.toasts.push(Toast::danger("Ошибка запуска general").description(e), tx); }
-            }
-            tx.instant();
-        })
-        .build(p);
-
-    let start_alt_btn = Button::new("Запустить: ALT")
-        .tone(ButtonTone::Neutral)
-        .key("start-alt")
-        .help("Запустить альтернативную стратегию ALT")
-        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
-            match s.start_strategy("ALT") {
-                Ok(_) => { s.toasts.push(Toast::success("Стратегия ALT запущена"), tx); }
-                Err(e) => { s.toasts.push(Toast::danger("Ошибка запуска ALT").description(e), tx); }
-            }
-            tx.instant();
-        })
-        .build(p);
-
-    let start_fake_btn = Button::new("Запустить: FAKE")
-        .tone(ButtonTone::Neutral)
-        .key("start-fake")
-        .help("Запустить стратегию FAKE (обход DPI)")
-        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
-            match s.start_strategy("FAKE") {
-                Ok(_) => { s.toasts.push(Toast::success("Стратегия FAKE запущена"), tx); }
-                Err(e) => { s.toasts.push(Toast::danger("Ошибка запуска FAKE").description(e), tx); }
+            if let Some(name) = s.selected_strategy.clone() {
+                match s.start_strategy(&name) {
+                    Ok(_) => { s.toasts.push(Toast::success(format!("Стратегия {} запущена", name)), tx); }
+                    Err(e) => { s.toasts.push(Toast::danger("Ошибка запуска").description(e), tx); }
+                }
             }
             tx.instant();
         })
@@ -222,6 +202,7 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
         .key("read-registry")
         .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
             s.read_current_strategy();
+            s.selected_strategy = s.active_strategy.clone();
             let msg = s.active_strategy.clone().unwrap_or_else(|| "не выбрана".to_string());
             s.toasts.push(Toast::new(format!("Стратегия из реестра: {}", msg)).tone(Tone::Accent), tx);
             tx.instant();
@@ -240,21 +221,75 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
                 .build(p),
         );
 
+    // The picker: one row per strategy file, the selected one highlighted; a row
+    // whose winws2 command line could not be read stays listed with a hint.
+    let c = &p.k.c;
+    let mut picker = col()
+        .key("strategy-picker")
+        .w_full()
+        .h(240.0)
+        .fill(t.bg)
+        .radius(6.0)
+        .px(4.0)
+        .py(6.0)
+        .gap(2.0)
+        .scroll(ScrollSpec::default());
+    if s.strategies.is_empty() {
+        picker = picker.child(
+            text("Стратегии не найдены — *.bat должны лежать рядом с приложением")
+                .font(type_::BODY)
+                .color(t.text_secondary)
+                .px(8.0)
+        );
+    }
+    for st in &s.strategies {
+        let selected = s.selected_strategy.as_deref() == Some(st.name.as_str());
+        let name = st.name.clone();
+        let broken = st.args.is_empty();
+        let row_name = name.clone();
+        let mut item = row()
+            .key(format!("strategy-{}", name))
+            .role("button")
+            .label(row_name.clone())
+            .w_full()
+            .px(10.0)
+            .py(7.0)
+            .radius(6.0)
+            .fill(if selected { c.pressed } else { Color::TRANSPARENT })
+            .hover(c.hover)
+            .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                s.selected_strategy = Some(row_name.clone());
+                tx.instant();
+            })
+            .child(
+                text(if selected { "●" } else { "○" })
+                    .font(type_::BODY)
+                    .color(if selected { c.text_base } else { c.text_muted })
+            )
+            .child(
+                text(name)
+                    .font(type_::BODY)
+                    .color(if selected { c.text_base } else { c.text_muted })
+                    .grow(1.0)
+                    .truncate()
+            );
+        if broken {
+            item = item
+                .child(text("нет команды").font(type_::BODY).color(t.text_secondary));
+        }
+        picker = picker.child(item);
+    }
+
     col()
         .gap(16.0)
         .child(build_loading_indicator(s, t))
         .child(build_error_message(s, p, t))
         .child(strategy_section.build(p))
+        .child(picker)
         .child(
             row()
                 .gap(12.0)
-                .child(start_general_btn)
-                .child(start_alt_btn)
-                .child(start_fake_btn)
-        )
-        .child(
-            row()
-                .gap(12.0)
+                .child(start_selected_btn)
                 .child(stop_strategy_btn)
                 .child(read_registry_btn)
         )
@@ -273,32 +308,62 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
             .build(p)
     };
 
-    // Filters as Switch toggles (auto-restart service on change)
-    let game_filter_switch = Switch::new(s.game_filter_enabled)
-        .web()
-        .key("toggle-game-filter")
-        .label("Game Filter")
-        .description("Фильтр игрового трафика (UDP/TCP порты > 1023)")
-        .on_toggle_tx(|s: &mut AppState, tx: &mut Tx| {
-            s.toggle_game_filter_with_restart();
-            tx.instant();
-        })
-        .build(p.k)
-        .grow(1.0)
-        .min_w(0.0);
+    // Filters and modes as the original's menu choices (items 4-7): Game Filter
+    // mode, IPSet filter switch, YouTube WS mode — each a SettingsRow with a
+    // trailing control (the OpenCode pattern; no standalone switch rows).
+    let game_filter_segmented = Segmented::new(
+        "game-filter-mode",
+        &GameFilterMode::LABELS,
+        Some(s.game_filter.mode.index()),
+    )
+    .on_pick(|s: &mut AppState, index, tx: &mut Tx| {
+        s.set_game_filter_mode_with_restart(GameFilterMode::from_index(index));
+        tx.instant();
+    })
+    .build(p);
 
     let ipset_filter_switch = Switch::new(s.ipset_filter_enabled)
         .web()
         .key("toggle-ipset-filter")
-        .label("IPSet Filter")
-        .description("Фильтр по IP наборам из ipset-all.txt")
         .on_toggle_tx(|s: &mut AppState, tx: &mut Tx| {
             s.toggle_ipset_filter_with_restart();
             tx.instant();
         })
-        .build(p.k)
-        .grow(1.0)
-        .min_w(0.0);
+        .build(p.k);
+
+    let youtube_ws_segmented = Segmented::new(
+        "youtube-ws-mode",
+        &YoutubeWsMode::LABELS,
+        Some(s.youtube_ws.index()),
+    )
+    .on_pick(|s: &mut AppState, index, tx: &mut Tx| {
+        s.set_youtube_ws_mode(YoutubeWsMode::from_index(index));
+        tx.instant();
+    })
+    .build(p);
+
+    let filters_section = SettingsSection::new("filters", "Фильтры и режимы")
+        .row(
+            SettingsRow::new("game-filter", "Game Filter")
+                .description(format!(
+                    "Режим фильтра игрового трафика · диапазоны: TCP {} · UDP {}",
+                    s.game_filter.tcp_range, s.game_filter.udp_range
+                ))
+                .control(game_filter_segmented)
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("ipset-filter", "IPSet Filter")
+                .description("Фильтр по IP наборам из ipset-all.txt")
+                .control(ipset_filter_switch)
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("youtube-ws", "YouTube WS")
+                .description("WebSocket-профиль googlevideo.com; применение — после перезапуска стратегии или переустановки службы")
+                .control(youtube_ws_segmented)
+                .build(p),
+        );
 
     let auto_update_switch = Switch::new(s.auto_update_enabled)
         .web()
@@ -322,14 +387,7 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
     let update_hosts_btn = action_btn("update-hosts", "Обновить hosts", ButtonTone::Neutral, |s: &mut AppState| s.update_hosts_file());
     let check_updates_btn = action_btn("check-updates", "Проверить обновления", ButtonTone::Primary, |s: &mut AppState| s.check_updates());
 
-    // P2 actions
-    let youtube_ws_label = match s.youtube_ws_mode.as_str() {
-        "" | "off" => "YouTube WS: выкл",
-        "on" => "YouTube WS: вкл",
-        "alt" => "YouTube WS: alt",
-        _ => "YouTube WS: выкл",
-    };
-    let youtube_ws_btn = action_btn("youtube-ws", youtube_ws_label, ButtonTone::Neutral, |s: &mut AppState| s.cycle_youtube_ws());
+    // P2 actions (YouTube WS moved to the filters section as a mode picker)
     let replace_fakes_btn = action_btn("replace-fakes", "Заменить фейки", ButtonTone::Neutral, |s: &mut AppState| s.replace_active_fakes());
     let run_tests_btn = action_btn("run-tests", "Запустить тесты", ButtonTone::Neutral, |s: &mut AppState| s.run_tests());
 
@@ -457,12 +515,7 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
 
     col()
         .gap(16.0)
-        .child(
-            row()
-                .gap(24.0)
-                .child(game_filter_switch)
-                .child(ipset_filter_switch)
-        )
+        .child(filters_section.build(p))
         .child(
             row()
                 .gap(12.0)
@@ -485,7 +538,6 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
         .child(
             row()
                 .gap(12.0)
-                .child(youtube_ws_btn)
                 .child(replace_fakes_btn)
                 .child(run_tests_btn)
         )

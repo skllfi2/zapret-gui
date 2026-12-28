@@ -1,9 +1,14 @@
 use std::process::Child;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use rune::TextEdit;
 use anomaly_rune_ui::{ToastHost, ConfirmState, PaletteState, SidebarState, ShellStyle};
-use crate::zapret::{ProcessAdapter, ServiceAdapter};
+use crate::zapret::settings::{
+    GameFilterMode, GameFilterSettings, YoutubeWsMode, game_filter_path, load_youtube_ws_mode,
+    save_youtube_ws_mode, youtube_ws_path,
+};
+use crate::zapret::strategy::{Substitutions, list_strategies};
+use crate::zapret::{ProcessAdapter, ServiceAdapter, Strategy};
 use crate::config::{UserLists, UserSettings};
 use crate::diagnostics::Diagnostics;
 use crate::updater::{BinaryUpdater, UpdateCheckStatus, BinaryUpdateInfo};
@@ -15,6 +20,15 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 /// Import CommandExt trait for creation_flags method on Windows
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
+
+/// The zapret root: the directory holding the exe — bin/, lists/, lua/, utils/ and
+/// the strategy *.bat files (build.rs copies them all next to the binary).
+pub fn zapret_root() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
 
 /// Application sections for navigation
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -53,8 +67,9 @@ pub struct AppState {
     pub list_exclude: String,
     pub ipset_all: String,
     pub diagnostics_output: String,
-    // P0: Filters
-    pub game_filter_enabled: bool,
+    // P0: Filters (the original's game filter is mode-based: disabled/tcp/udp/all
+    // + TCP/UDP port ranges, persisted in utils\game_filter.enabled)
+    pub game_filter: GameFilterSettings,
     pub ipset_filter_enabled: bool,
     // P0: List editing
     pub editing_list: EditingList,
@@ -63,8 +78,12 @@ pub struct AppState {
     // P1: Updates
     pub update_status: String,
     pub auto_update_enabled: bool,
-    // P2: YouTube WS
-    pub youtube_ws_mode: String,
+    // P2: YouTube WS (the original's four modes, persisted in utils\youtube_ws.enabled)
+    pub youtube_ws: YoutubeWsMode,
+    // Strategies enumerated from the zapret root's *.bat files (the original's
+    // picker), with their parsed winws2 command lines; selection for applying.
+    pub strategies: Vec<Strategy>,
+    pub selected_strategy: Option<String>,
     // Settings persistence
     pub settings: UserSettings,
     // Confirmation for destructive actions
@@ -118,7 +137,16 @@ impl AppState {
         
         // Check service status
         state.check_service_status();
-        
+
+        // Zapret runtime settings (the original's utils\*.enabled files) and the
+        // strategy list parsed from the root's *.bat files; preselect whatever
+        // strategy the service registry reports.
+        let root = zapret_root();
+        state.game_filter = GameFilterSettings::load(&game_filter_path(&root));
+        state.youtube_ws = load_youtube_ws_mode(&youtube_ws_path(&root));
+        state.reload_strategies();
+        state.selected_strategy = state.active_strategy.clone();
+
         // Initialize UserLists with zapret/lists path
         if let Ok(exe_path) = std::env::current_exe() {
             if let Some(parent) = exe_path.parent() {
@@ -388,14 +416,6 @@ impl AppState {
         }
     }
 
-    /// Toggle game filter and apply changes
-    pub fn toggle_game_filter_with_restart(&mut self) {
-        self.toggle_game_filter();
-        if self.service_running {
-            self.apply_filter_changes();
-        }
-    }
-
     /// Toggle IPSet filter and apply changes
     pub fn toggle_ipset_filter_with_restart(&mut self) {
         self.toggle_ipset_filter();
@@ -431,11 +451,37 @@ impl AppState {
         }
 
         let bin_path_str = bin_path.to_string_lossy().to_string();
-        
-        // Build args string for the service (default to general strategy)
-        let args = "--strategy=general";
-        
-        match ServiceAdapter::install_service("zapret", &bin_path_str, args) {
+
+        // The original creates the service with the SELECTED strategy's parsed
+        // winws2 command line (service.bat:326-340), `"` escaped to `\"` for the
+        // binPath string (service.bat:324).
+        let strategy_name = self
+            .selected_strategy
+            .clone()
+            .or_else(|| self.active_strategy.clone())
+            .or_else(|| self.strategies.first().map(|s| s.name.clone()));
+        let Some(strategy_name) = strategy_name else {
+            self.set_loading(false, "");
+            let msg = "Нет доступных стратегий — проверьте *.bat в каталоге приложения".to_string();
+            self.set_error(&msg);
+            return Err(msg);
+        };
+        let Some(strategy) = self.strategy(&strategy_name).cloned() else {
+            self.set_loading(false, "");
+            let msg = format!("Стратегия не найдена: {}", strategy_name);
+            self.set_error(&msg);
+            return Err(msg);
+        };
+        if strategy.args.is_empty() {
+            self.set_loading(false, "");
+            let msg =
+                format!("Не удалось прочитать командную строку winws2 из {}", strategy.file_name);
+            self.set_error(&msg);
+            return Err(msg);
+        }
+        let args = strategy.args.join(" ").replace('"', "\\\"");
+
+        match ServiceAdapter::install_service("zapret", &bin_path_str, &args) {
             Ok(output) => {
                 self.log("Installing service 'zapret'...");
                 if !output.stdout.is_empty() {
@@ -445,6 +491,12 @@ impl AppState {
                     self.log(format!("stderr: {}", output.stderr));
                 }
                 self.log("Service 'zapret' installed successfully");
+                // The original records the applied strategy in the registry
+                // (service.bat:337-340).
+                self.active_strategy = Some(strategy_name);
+                if let Err(e) = self.write_current_strategy() {
+                    self.logs.push(format!("Warning: {}", e));
+                }
                 self.check_service_status();
                 self.set_loading(false, "");
                 self.set_error("Служба установлена успешно");
@@ -532,6 +584,26 @@ impl AppState {
         }
     }
 
+    /// Re-enumerate the strategies from the zapret root, parsing each file's winws2
+    /// command line with the current game filter and YouTube WS settings (the
+    /// original re-lists and re-parses on every menu pass).
+    pub fn reload_strategies(&mut self) {
+        let subs = Substitutions::new(&self.game_filter, self.youtube_ws);
+        self.strategies = list_strategies(&zapret_root(), &subs);
+        if self
+            .selected_strategy
+            .as_ref()
+            .is_some_and(|sel| !self.strategies.iter().any(|s| &s.name == sel))
+        {
+            self.selected_strategy = None;
+        }
+    }
+
+    /// Look up a strategy by its display/registry name (the file's stem).
+    pub fn strategy(&self, name: &str) -> Option<&Strategy> {
+        self.strategies.iter().find(|s| s.name == name)
+    }
+
     /// Start a strategy using winws2.exe
     pub fn start_strategy(&mut self, strategy_name: &str) -> Result<(), String> {
         self.set_loading(true, format!("Запуск стратегии {}...", strategy_name));
@@ -542,6 +614,28 @@ impl AppState {
             self.set_loading(false, "");
             self.set_error(format!("Ошибка остановки предыдущей стратегии: {}", e));
             return Err(e);
+        }
+
+        // The strategy's real parsed winws2 command line (the original applies a
+        // strategy by parsing the selected *.bat — service.bat:288-317).
+        let Some(strategy) = self.strategy(strategy_name).cloned() else {
+            self.set_loading(false, "");
+            let msg = format!(
+                "Стратегия не найдена: {} (доступно стратегий: {})",
+                strategy_name,
+                self.strategies.len()
+            );
+            self.set_error(&msg);
+            return Err(msg);
+        };
+        if strategy.args.is_empty() {
+            self.set_loading(false, "");
+            let msg = format!(
+                "Не удалось прочитать командную строку winws2 из {}",
+                strategy.file_name
+            );
+            self.set_error(&msg);
+            return Err(msg);
         }
 
         let bin_path = std::env::current_exe()
@@ -566,29 +660,27 @@ impl AppState {
         }
 
         let adapter = ProcessAdapter::new(bin_path.to_string_lossy().to_string());
-        
-        // Build arguments based on strategy
-        let args = match strategy_name {
-            "general" => vec!["--strategy=general".to_string()],
-            "ALT" => vec!["--strategy=ALT".to_string()],
-            "FAKE" => vec!["--strategy=FAKE".to_string()],
-            _ => vec![format!("--strategy={}", strategy_name)],
-        };
 
-        match adapter.run_strategy(&args) {
-            Ok(output) => {
-                self.log(format!("Strategy {} started", strategy_name));
-                for line in output.stdout.lines() {
-                    self.log(line);
-                }
-                if !output.stderr.is_empty() {
-                    for line in output.stderr.lines() {
-                        self.log(line);
-                    }
-                }
+        // Non-blocking spawn with the real command line: the child stays in
+        // self.process for stop_strategy; null stdio keeps a chatty winws2 from
+        // stalling on a full pipe (the original runs it as a service instead).
+        match adapter.spawn_strategy(&strategy.args) {
+            Ok(child) => {
+                self.process = Some(child);
+                self.log(format!(
+                    "Strategy {} started: {}",
+                    strategy_name,
+                    strategy.args.join(" ")
+                ));
                 self.active_strategy = Some(strategy_name.to_string());
+                self.selected_strategy = Some(strategy_name.to_string());
+                // The original records the applied strategy (the file's stem) in
+                // the service registry (service.bat:337-340).
+                if let Err(e) = self.write_current_strategy() {
+                    self.logs.push(format!("Warning: {}", e));
+                }
                 self.set_loading(false, "");
-                self.set_error(format!("Стратегия {} запущена успешно", strategy_name));
+                self.set_error(format!("Стратегия {} запущена", strategy_name));
                 Ok(())
             }
             Err(e) => {
@@ -855,8 +947,12 @@ impl AppState {
             parts.push(format!("Стратегия: {}", strategy));
         }
         
-        if self.game_filter_enabled {
-            parts.push("Game Filter: ВКЛ".to_string());
+        if self.game_filter.mode != GameFilterMode::Disabled {
+            parts.push(format!("Game Filter: {}", self.game_filter.mode.label()));
+        }
+
+        if self.youtube_ws != YoutubeWsMode::Disabled {
+            parts.push(format!("YouTube WS: {}", self.youtube_ws.as_str()));
         }
         
         if self.ipset_filter_enabled {
@@ -868,13 +964,29 @@ impl AppState {
 
     // ==================== P0: Filters ====================
 
-    /// Toggle game filter (UDP/TCP ports > 1023)
-    pub fn toggle_game_filter(&mut self) {
-        self.game_filter_enabled = !self.game_filter_enabled;
-        self.log(format!(
-            "Game filter {}",
-            if self.game_filter_enabled { "enabled" } else { "disabled" }
-        ));
+    /// Set the game filter mode — the original's `:game_switch` menu (Disable /
+    /// TCP / UDP / TCP and UDP). Persists `utils\game_filter.enabled` and re-parses
+    /// every strategy command line (the `%GameFilter*%` placeholders change).
+    pub fn set_game_filter_mode(&mut self, mode: GameFilterMode) {
+        if self.game_filter.mode == mode {
+            return;
+        }
+        self.game_filter.mode = mode;
+        if let Err(e) = self.game_filter.save(&game_filter_path(&zapret_root())) {
+            self.log(format!("Could not save the game filter setting: {}", e));
+        }
+        self.log(format!("Game filter mode: {}", mode.as_str()));
+        self.reload_strategies();
+    }
+
+    /// `set_game_filter_mode`, then restart the running service. A service keeps
+    /// its installed command line, so a mode change fully applies on the next
+    /// strategy start or service reinstall (as in the original).
+    pub fn set_game_filter_mode_with_restart(&mut self, mode: GameFilterMode) {
+        self.set_game_filter_mode(mode);
+        if self.service_running {
+            self.apply_filter_changes();
+        }
     }
 
     /// Toggle IPSet filter (filter by ipset-all.txt ranges)
@@ -1040,15 +1152,21 @@ impl AppState {
 
     // ==================== P2: YouTube WS ====================
 
-    /// Cycle YouTube WS mode
-    pub fn cycle_youtube_ws(&mut self) {
-        self.youtube_ws_mode = match self.youtube_ws_mode.as_str() {
-            "" | "off" => "on".to_string(),
-            "on" => "alt".to_string(),
-            "alt" => "off".to_string(),
-            _ => "off".to_string(),
-        };
-        self.log(format!("YouTube WS mode: {}", self.youtube_ws_mode));
+    /// Set the YouTube WS mode — the original's `:youtube_ws_switch` menu
+    /// (disabled / ws-fake / ws-disorder / ws-disorder2). Persists
+    /// `utils\youtube_ws.enabled` and re-parses the strategy command lines;
+    /// like the original, applying it asks for a strategy restart or service
+    /// reinstall (service.bat:937).
+    pub fn set_youtube_ws_mode(&mut self, mode: YoutubeWsMode) {
+        if self.youtube_ws == mode {
+            return;
+        }
+        self.youtube_ws = mode;
+        if let Err(e) = save_youtube_ws_mode(&youtube_ws_path(&zapret_root()), mode) {
+            self.log(format!("Could not save the YouTube WS setting: {}", e));
+        }
+        self.log(format!("YouTube WS mode: {}", mode.as_str()));
+        self.reload_strategies();
     }
 
     /// Replace active fakes with alternatives from bin/
@@ -1106,19 +1224,16 @@ impl AppState {
                 match cmd
                     .args(&["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
                     .arg(&script)
-                    .output()
+                    .spawn()
                 {
-                    Ok(output) => {
-                        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-                        self.update_status = if output.status.success() {
-                            "Tests completed successfully".to_string()
-                        } else {
-                            "Tests completed with errors".to_string()
-                        };
+                    Ok(_child) => {
+                        // The script runs for minutes (network DPI checks) and ends
+                        // with a keypress wait — never block the UI on it. The
+                        // original opens it in its own window; we spawn it detached
+                        // (no console window) and point at the results folder.
+                        self.update_status =
+                            "Тесты запущены — результаты в utils/test results".to_string();
                         self.logs.push(self.update_status.clone());
-                        if !stdout.is_empty() {
-                            self.logs.extend(stdout.lines().map(|s| s.to_string()));
-                        }
                     }
                     Err(e) => {
                         self.update_status = format!("Failed to run tests: {}", e);

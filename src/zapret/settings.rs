@@ -51,6 +51,9 @@ impl GameFilterMode {
         GameFilterMode::All,
     ];
 
+    /// Segment labels for choice controls, tied to `ALL`'s order.
+    pub const LABELS: [&'static str; 4] = ["Выкл", "TCP", "UDP", "TCP+UDP"];
+
     pub fn parse(s: &str) -> Self {
         match s.trim().to_ascii_lowercase().as_str() {
             "all" => GameFilterMode::All,
@@ -240,6 +243,9 @@ impl YoutubeWsMode {
         YoutubeWsMode::WsDisorder,
         YoutubeWsMode::WsDisorder2,
     ];
+
+    /// Segment labels for choice controls, tied to `ALL`'s order.
+    pub const LABELS: [&'static str; 4] = ["Выкл", "ws-fake", "ws-disorder", "ws-disorder2"];
 
     pub fn parse(s: &str) -> Self {
         match s.trim().to_ascii_lowercase().as_str() {

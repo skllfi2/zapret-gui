@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests {
     use zapret_gui::app::AppState;
+    use zapret_gui::zapret::{GameFilterMode, YoutubeWsMode};
 
     #[test]
     fn test_app_state_new() {
@@ -73,15 +74,56 @@ mod tests {
     }
 
     #[test]
-    fn test_app_state_filter_toggle_with_restart() {
+    fn test_app_state_filter_mode_and_toggle_with_restart() {
         let mut state = AppState::new();
-        
-        // These methods should not panic even if service is not installed
-        state.toggle_game_filter_with_restart();
+
+        // These methods should not panic even if service is not installed. The
+        // game filter is mode-based (the original's menu: Disable/TCP/UDP/All);
+        // pick a mode guaranteed to differ from the loaded one so the log lands.
+        let initial = state.game_filter.mode;
+        let target = if initial == GameFilterMode::Tcp {
+            GameFilterMode::Udp
+        } else {
+            GameFilterMode::Tcp
+        };
+        state.set_game_filter_mode_with_restart(target);
         state.toggle_ipset_filter_with_restart();
-        
-        // Should have log entries about filter changes
+
+        assert_eq!(state.game_filter.mode, target);
         assert!(state.logs.iter().any(|log| log.contains("Game filter")));
         assert!(state.logs.iter().any(|log| log.contains("IPSet filter")));
+
+        // Restore the loaded mode so the test doesn't pollute the app's settings
+        state.set_game_filter_mode(initial);
+    }
+
+    #[test]
+    fn test_app_state_youtube_ws_mode_set() {
+        let mut state = AppState::new();
+
+        let initial = state.youtube_ws;
+        let target = if initial == YoutubeWsMode::WsFake {
+            YoutubeWsMode::WsDisorder
+        } else {
+            YoutubeWsMode::WsFake
+        };
+        state.set_youtube_ws_mode(target);
+
+        assert_eq!(state.youtube_ws, target);
+        assert!(state.logs.iter().any(|log| log.contains("YouTube WS mode")));
+
+        // Restore the loaded mode so the test doesn't pollute the app's settings
+        state.set_youtube_ws_mode(initial);
+    }
+
+    #[test]
+    fn test_app_state_strategies_selection_bookkeeping() {
+        let mut state = AppState::new();
+
+        // The picker lists the *.bat files build.rs copied next to the exe; a
+        // selection that no longer exists is cleared on reload.
+        state.selected_strategy = Some("no-such-strategy".to_string());
+        state.reload_strategies();
+        assert!(state.selected_strategy.is_none());
     }
 }

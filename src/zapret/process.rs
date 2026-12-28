@@ -26,12 +26,14 @@ impl ProcessAdapter {
         })
     }
 
-    /// Spawn a strategy with winws2.exe (non-blocking, returns child process)
+    /// Spawn a strategy with winws2.exe (non-blocking, returns child process).
+    /// Stdio is null, not piped: the strategy runs indefinitely and nobody reads
+    /// the pipes, so a chatty winws2 would fill the OS pipe buffer and stall.
     pub fn spawn_strategy(&self, args: &[String]) -> Result<Child, ProcessError> {
         let child = Command::new(&self.bin_path)
             .args(args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .spawn()
             .map_err(|e| ProcessError::Spawn(e))?;
 

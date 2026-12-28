@@ -65,10 +65,9 @@ mod tests {
     fn test_strategy_methods_exist() {
         let mut state = AppState::new();
         
-        // Test that strategy methods don't panic
-        let _ = state.start_strategy("general");
-        let _ = state.start_strategy("ALT");
-        let _ = state.start_strategy("FAKE");
+        // Test that strategy methods don't panic. A name that does not exist keeps
+        // the test side-effect free — a real start would spawn winws2.exe.
+        let _ = state.start_strategy("no-such-strategy");
         let _ = state.stop_strategy();
     }
 
