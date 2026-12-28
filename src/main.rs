@@ -1,5 +1,5 @@
 use zapret_gui::app::{AppState, Section};
-use rune::{AppSpec, App, Cx, El, WindowOptions, ColorScheme, Tx};
+use rune::{AppSpec, App, Cx, El, ColorScheme, Titlebar, Tx, col};
 use rune::tok;
 use anomaly_rune_ui::{Paint, DensityProfile, ToastOverlay};
 use zapret_gui::ui::views;
@@ -89,10 +89,13 @@ fn main() {
         ..AppSpec::new(APP_NAME, (900.0, 650.0), AppState::new, view)
     };
 
+    // Windows: no native titlebar — Rune draws its own frame with caption buttons
+    // (minimize/maximize/close) over the trailing edge of the titlebar band, like
+    // Electron's titleBarOverlay. borderless(true) ignores the titlebar, so it is gone.
     let app = App::new(spec)
         .color_scheme(ColorScheme::Dark)
         .global_shortcut("ctrl+alt+t", global_toggle_theme)
-        .window_options(WindowOptions::default().borderless(true));
+        .titlebar(Titlebar::new(views::TITLEBAR_H));
 
     app.run();
 
@@ -107,9 +110,15 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let dark = s.dark.unwrap_or(cx.system_dark());
     let t = tok::theme(dark);
 
-    // Settings shell: resizable/collapsible sidebar (nav + status + appearance)
-    // + pane header (title) + body (active section content)
-    let window = views::build_settings_shell(s, p, t);
+    // Titlebar band (app name + version). Rune draws the caption buttons over its
+    // trailing edge — chrome_insets.trailing says what they take; keep content clear.
+    let band = views::build_titlebar_band(t, cx.chrome_insets().trailing);
+
+    // Settings shell under the band: the slot grows into the remaining height.
+    let shell = views::build_settings_shell(s, p, t);
+    let shell_slot = col().key("shell-slot").w_full().grow(1.0).min_h(0.0).child(shell);
+
+    let window = col().key("window-root").w_full().h_full().child(band).child(shell_slot);
 
     // Mount overlay layer (modal + palette + toasts) above the window
     let mut layer: Vec<El> = Vec::new();

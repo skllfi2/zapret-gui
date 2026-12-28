@@ -2,7 +2,6 @@
 mod tests {
     use zapret_gui::app::{AppState, Section};
     use std::fs;
-    use std::path::PathBuf;
 
     #[test]
     fn test_lists_are_loaded_from_zapret_directory() {

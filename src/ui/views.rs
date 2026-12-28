@@ -5,7 +5,7 @@
 
 use crate::app::{AppState, Section, EditingList};
 use rune::{Color, El, ScrollSpec, Tx, col, el, row, text, text_input, TextStyle};
-use rune::tok::{type_, motion};
+use rune::tok::type_;
 use anomaly_rune_ui::{
     Paint, SettingsSection, SettingsRow, StatusPill, Tone, Toast, ConfirmButton, Callout,
     ModalPanel, ModalSheet, ModalWidth, ScrimBounds, AboutPane,
@@ -838,6 +838,38 @@ fn nav_item(
         .build(p)
 }
 
+/// Height of the window's titlebar band (points). Must match `Titlebar::new(..)` in
+/// main.rs — Rune draws the caption buttons (minimize/maximize/close) over this
+/// band's trailing edge.
+pub const TITLEBAR_H: f32 = 40.0;
+
+/// Build the titlebar band across the top of the window: app name + version on the
+/// left, on a `.window_drag()` region so the user can move the window. Rune's caption
+/// buttons occupy the trailing edge (`trailing` = `cx.chrome_insets().trailing`) —
+/// keep content clear of it with right padding.
+pub fn build_titlebar_band(t: rune::tok::Theme, trailing: f32) -> El {
+    row()
+        .window_drag()
+        .key("titlebar-band")
+        .w_full()
+        .h(TITLEBAR_H)
+        .fill(t.card)
+        .px(16.0)
+        .pr(trailing)
+        .center_y()
+        .gap(8.0)
+        .child(
+            text("⚡ Zapret GUI")
+                .font(type_::TITLE)
+                .color(t.text)
+        )
+        .child(
+            text(format!("v{}", env!("CARGO_PKG_VERSION")))
+                .font(type_::BODY)
+                .color(t.text_secondary)
+        )
+}
+
 /// Build the full settings shell (sidebar + pane header + body) replacing the
 /// hand-rolled titlebar/sidebar/content layout. Uses anomaly-rune-ui SettingsShell
 /// with a resizable/collapsible sidebar and proper nav icons.
@@ -898,18 +930,8 @@ pub fn build_settings_shell(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
         Section::About => "О программе",
     };
 
-    // Close button in the pane header (borderless window has no native close)
-    let close_btn = el()
-        .key("close-btn")
-        .size(32.0, 32.0)
-        .radius(6.0)
-        .fill(t.control_off)
-        .motion(motion::SNAP)
-        .help("Закрыть приложение")
-        .on_press(|_s: &mut AppState, tx: &mut Tx| {
-            tx.quit();
-        })
-        .child(text("✕").font(type_::BODY).color(t.text));
+    // Window close/minimize/maximize are Rune's titlebar caption buttons now
+    // (App::titlebar in main.rs); the pane header carries no custom close button.
 
     let mut shell = SettingsShell::new(title, body);
     shell = shell
@@ -917,7 +939,6 @@ pub fn build_settings_shell(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
         .head(head)
         .nav(nav)
         .foot(foot)
-        .action(close_btn)
         .sidebar(&s.sidebar, |s: &mut AppState| &mut s.sidebar);
 
     shell.build(p)

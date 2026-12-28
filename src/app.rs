@@ -109,6 +109,7 @@ impl AppState {
             2 => Section::Settings,
             3 => Section::Diagnostics,
             4 => Section::Logs,
+            5 => Section::About,
             _ => Section::Service,
         };
         

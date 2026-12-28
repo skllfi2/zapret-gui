@@ -67,7 +67,7 @@ mod tests {
         
         // write_current_strategy requires an active strategy
         // It should return Err if no strategy is set
-        let result = state.write_current_strategy();
+        let _ = state.write_current_strategy();
         // Result depends on whether a strategy was read from registry
         // Just ensure it doesn't panic
     }
