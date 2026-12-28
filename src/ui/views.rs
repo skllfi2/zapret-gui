@@ -39,9 +39,9 @@ fn build_loading_indicator(s: &AppState, t: rune::tok::Theme) -> El {
         .center_y()
         .gap(12.0)
         .child(
-            text("⏳")
-                .font(type_::BODY)
+            icon(&icons::REFRESH, 16.0)
                 .color(t.text)
+                .a11y_hidden(),
         )
         .child(
             text(&s.loading_message)
@@ -979,15 +979,21 @@ pub const TITLEBAR_H: f32 = 44.0;
 /// Build the OpenCode-Desktop-style titlebar band: `rune_kit`'s `WindowTitlebar` — the
 /// same component the Desktop shell uses (`shell/view/titlebar.rs`). Height and the
 /// leading/trailing insets come from `cx.chrome_insets()`; the fill defaults to the kit's
-/// `bg_deep`; the app name + version sit at the leading position (14 pt in, as Desktop's
-/// Windows row); the bare stretch moves the window. `window_drag_thresholded` keeps a
-/// slight miss near the caption buttons from grabbing the window at once.
-pub fn build_titlebar_band(p: Paint, insets: ChromeInsets, sidebar_open: bool) -> El {
+/// `bg_deep`; the app mark + name + version sit at the leading position (14 pt in, as
+/// Desktop's Windows row); the admin-rights control sits in the trailing slot (left of
+/// the caption buttons); the bare stretch moves the window. `window_drag_thresholded`
+/// keeps a slight miss near the caption buttons from grabbing the window at once.
+pub fn build_titlebar_band(p: Paint, insets: ChromeInsets, sidebar_open: bool, is_admin: bool) -> El {
     let name_row = row()
         .gap(8.0)
         .center_y()
         .child(
-            text("⚡ Zapret GUI")
+            icon(&icons::GLOBE, 16.0)
+                .color(p.k.c.icon_muted)
+                .a11y_hidden(),
+        )
+        .child(
+            text("Zapret GUI")
                 .font(p.k.ty.ui_medium)
                 .color(p.k.c.text_base)
         )
@@ -1005,9 +1011,60 @@ pub fn build_titlebar_band(p: Paint, insets: ChromeInsets, sidebar_open: bool) -
         bar = bar.leading(sidebar_toggle_button(p, sidebar_open));
     }
     bar.leading(name_row)
+        .trailing(admin_control(p, is_admin))
         .build(&p.k)
         .role("group")
         .window_drag_thresholded()
+}
+
+/// The titlebar's admin-rights control (Rune style — icon marks from the opencode
+/// catalog, no emoji), in the trailing slot the insets keep clear of the caption
+/// buttons: while elevated a shield mark + quiet label; while not, a warning mark +
+/// a ghost UAC button that relaunches the app elevated. The sidebar foot carries
+/// the service status instead.
+fn admin_control(p: Paint, is_admin: bool) -> El {
+    if is_admin {
+        row()
+            .key("admin-indicator")
+            .gap(6.0)
+            .center_y()
+            .child(
+                icon(&icons::SHIELD, 16.0)
+                    .color(p.tone_mark(Tone::Success))
+                    .a11y_hidden(),
+            )
+            .child(
+                text("Администратор")
+                    .font(p.k.ty.small)
+                    .color(p.k.c.text_muted)
+            )
+    } else {
+        row()
+            .key("admin-elevate")
+            .gap(6.0)
+            .center_y()
+            .child(
+                icon(&icons::WARNING, 16.0)
+                    .color(p.warning())
+                    .a11y_hidden(),
+            )
+            .child(
+                Button::new("Повысить права")
+                    .tone(ButtonTone::GhostMuted)
+                    .size(ButtonSize::Small)
+                    .key("relaunch-admin")
+                    .help("Перезапустить приложение с повышенными правами (UAC) — нужны для установки службы")
+                    .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+                        match s.relaunch_as_admin() {
+                            // Ok: the elevated instance starts and this process exits.
+                            Ok(()) => {}
+                            Err(e) => { s.toasts.push(Toast::danger("Не удалось повысить права").description(e), tx); }
+                        }
+                        tx.instant();
+                    })
+                    .build(p),
+            )
+    }
 }
 
 /// The titlebar's sidebar-collapse button (OpenCode Desktop keeps its sidebar toggle
@@ -1084,72 +1141,64 @@ pub fn build_settings_shell(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
         Section::About => build_about_section(s, p),
     };
 
-    // Navigation items with proper icons
-    let nav = vec![
-        nav_item(s, p, Section::Service, "nav-service", &icons::SERVER, "Служба"),
-        nav_item(s, p, Section::Strategies, "nav-strategies", &icons::GLOBE, "Стратегии"),
-        nav_item(s, p, Section::Settings, "nav-settings", &icons::SLIDERS, "Настройки"),
-        nav_item(s, p, Section::Diagnostics, "nav-diagnostics", &icons::MAGNIFYING_GLASS, "Диагностика"),
-        nav_item(s, p, Section::Logs, "nav-logs", &icons::CONSOLE, "Логи"),
-        nav_item(s, p, Section::About, "nav-about", &icons::INFO, "О программе"),
-    ];
+    // Navigation: the working sections sit on top; Настройки and О программе pin
+    // to the sidebar's foot (OpenCode Desktop's pattern — the shell lays the foot
+    // out under a growing spacer). In compact mode (< 800 pt) the nav is one
+    // scrolling strip and the foot is not rendered, so every section stays in it.
+    let compact = p.layout.compact_nav;
+    let nav = if compact {
+        vec![
+            nav_item(s, p, Section::Service, "nav-service", &icons::SERVER, "Служба"),
+            nav_item(s, p, Section::Strategies, "nav-strategies", &icons::GLOBE, "Стратегии"),
+            nav_item(s, p, Section::Settings, "nav-settings", &icons::SLIDERS, "Настройки"),
+            nav_item(s, p, Section::Diagnostics, "nav-diagnostics", &icons::MAGNIFYING_GLASS, "Диагностика"),
+            nav_item(s, p, Section::Logs, "nav-logs", &icons::CONSOLE, "Логи"),
+            nav_item(s, p, Section::About, "nav-about", &icons::INFO, "О программе"),
+        ]
+    } else {
+        vec![
+            nav_item(s, p, Section::Service, "nav-service", &icons::SERVER, "Служба"),
+            nav_item(s, p, Section::Strategies, "nav-strategies", &icons::GLOBE, "Стратегии"),
+            nav_item(s, p, Section::Diagnostics, "nav-diagnostics", &icons::MAGNIFYING_GLASS, "Диагностика"),
+            nav_item(s, p, Section::Logs, "nav-logs", &icons::CONSOLE, "Логи"),
+        ]
+    };
 
-    // Sidebar foot: admin rights + live service status (moved from the head; the
-    // theme control moved to Settings → Программа). The foot is the sidebar's
-    // bottom; the shell's own header strip keeps the drag area.
+    // Live service status: the running state's pulsing dot + a tonal pill. In the
+    // sidebar foot it rides the nav text spine (sidebar_px inset, as the kit's own
+    // showcase foot does); in compact mode a compact pill takes the top bar's tools.
+    let service_tone = if s.service_running { Tone::Success } else { Tone::Muted };
+    let service_label = if s.service_running { "Запущен" } else { "Остановлен" };
     let service_row = row()
-        .window_drag()
+        .key("service-status")
         .gap(6.0)
         .center_y()
+        .px(p.m.sidebar_px)
+        .pt(6.0)
         .child(
             if s.service_running { p.pulsing_dot(Tone::Success) } else { p.pulsing_dot(Tone::Muted) }
         )
         .child(
-            StatusPill::new(
-                if s.service_running { "Запущен" } else { "Остановлен" }
-            ).build(p)
+            StatusPill::new(service_label).tone(service_tone).build(p)
         );
 
-    let admin_row = if s.is_admin {
-        row()
-            .gap(6.0)
-            .center_y()
-            .child(
-                text("👑 Работает от имени администратора")
-                    .font(type_::BODY)
-                    .color(t.text_secondary)
-                    .wrap()
-            )
-    } else {
-        col()
-            .gap(6.0)
-            .child(
-                text("⚠ Не запущено от имени администратора")
-                    .font(type_::BODY)
-                    .color(t.text_secondary)
-                    .wrap()
-            )
-            .child(
-                Button::new("От имени администратора")
-                    .tone(ButtonTone::Neutral)
-                    .size(ButtonSize::Small)
-                    .key("relaunch-admin")
-                    .help("Перезапустить приложение с повышенными правами (UAC) — нужны для установки службы")
-                    .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
-                        match s.relaunch_as_admin() {
-                            // Ok: the elevated instance starts and this process exits.
-                            Ok(()) => {}
-                            Err(e) => { s.toasts.push(Toast::danger("Не удалось повысить права").description(e), tx); }
-                        }
-                        tx.instant();
-                    })
-                    .build(p)
-            )
-    };
-
+    // Sidebar foot: a hairline off the list above (the kit's showcase foot pattern),
+    // then Настройки and О программе as nav items — same pills, same spine — and the
+    // service status. Admin rights moved to the titlebar (see admin_control).
+    let foot_rule = el()
+        .key("sidebar-foot-rule")
+        .w_full()
+        .h(p.hair.max(0.5))
+        .mb(4.0)
+        .fill(if p.dark() { p.k.light(0.07) } else { p.k.dark_a(0.07) })
+        .a11y_hidden();
     let foot = col()
-        .gap(10.0)
-        .child(admin_row)
+        .key("sidebar-foot")
+        .pt(6.0)
+        .gap(2.0)
+        .child(foot_rule)
+        .child(nav_item(s, p, Section::Settings, "nav-settings", &icons::SLIDERS, "Настройки"))
+        .child(nav_item(s, p, Section::About, "nav-about", &icons::INFO, "О программе"))
         .child(service_row);
 
     let title = match s.active_section {
@@ -1165,11 +1214,20 @@ pub fn build_settings_shell(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
     // (App::titlebar in main.rs); the pane header carries no custom close button.
 
     let mut shell = SettingsShell::new(title, body);
-    shell = shell
-        .style(s.shell_style)
-        .nav(nav)
-        .foot(foot)
-        .sidebar(&s.sidebar, |s: &mut AppState| &mut s.sidebar);
+    shell = shell.style(s.shell_style).nav(nav);
+    if compact {
+        // The compact top bar ignores the sidebar foot; the service status moves
+        // to the tools row beside the tabs.
+        shell = shell.compact_foot(
+            StatusPill::new(service_label)
+                .tone(service_tone)
+                .compact(true)
+                .build(p),
+        );
+    } else {
+        shell = shell.foot(foot);
+    }
+    shell = shell.sidebar(&s.sidebar, |s: &mut AppState| &mut s.sidebar);
 
     shell.build(p)
 }

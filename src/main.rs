@@ -132,8 +132,9 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     // Titlebar band in OpenCode Desktop's style (44pt, bg_deep, WindowTitlebar):
     // Rune draws the caption buttons over its trailing edge; from_insets reserves
     // room for them and the band's height follows the declared titlebar. The
-    // sidebar-collapse toggle lives in it (OpenCode's Windows row keeps it there).
-    let band = views::build_titlebar_band(p, cx.chrome_insets(), s.sidebar.open);
+    // sidebar-collapse toggle lives in it (OpenCode's Windows row keeps it there),
+    // and so do the admin rights (shield mark / UAC button, trailing slot).
+    let band = views::build_titlebar_band(p, cx.chrome_insets(), s.sidebar.open, s.is_admin);
 
     // Settings shell under the band: the slot grows into the remaining height and
     // carries the mask over the shell's own floating sidebar toggle — that control
