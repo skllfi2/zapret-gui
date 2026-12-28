@@ -571,8 +571,8 @@ pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme) ->
 
     let diagnostics_section = SettingsSection::new("diagnostics", "Системные проверки")
         .row(
-            SettingsRow::new("diagnostics-info", "Команды")
-                .description("netsh winsock reset, netsh int ip reset, ipconfig /flushdns")
+            SettingsRow::new("diagnostics-info", "Проверки")
+                .description("18 проверок только для чтения (BFE, прокси, TCP timestamps, Adguard, Killer, Intel, Check Point, SmartByte, пути, OneDrive, WinDivert, VPN, DNS, hosts, конфликтующие обходы) — только отчёт, без изменений системы")
                 .build(p),
         );
 

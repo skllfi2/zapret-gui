@@ -265,7 +265,7 @@ impl AppState {
         }
     }
 
-    /// Run diagnostics (netsh winsock reset, ipconfig /flushdns, etc.)
+    /// Run diagnostics (the original's 18 read-only checks, service.bat:389-711)
     pub fn run_diagnostics(&mut self) {
         self.set_loading(true, "Запуск диагностики...");
         self.clear_error();
