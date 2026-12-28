@@ -4,7 +4,7 @@
 //! for better testability and maintainability.
 
 use crate::app::{AppState, Section, EditingList};
-use rune::{Color, El, ScrollSpec, Tx, col, el, row, text, text_input, TextStyle};
+use rune::{ChromeInsets, Color, El, ScrollSpec, Tx, col, el, row, text, text_input, TextStyle};
 use rune::tok::type_;
 use anomaly_rune_ui::{
     Paint, SettingsSection, SettingsRow, StatusPill, Tone, Toast, ConfirmButton, Callout,
@@ -12,7 +12,7 @@ use anomaly_rune_ui::{
     Channel, CommandPalette, PaletteItem, NavItem, SettingsShell, Segmented,
     Button, ButtonTone, ButtonSize,
 };
-use rune_kit::Switch;
+use rune_kit::{Switch, WindowTitlebar};
 use rune_theme_opencode::icons;
 
 /// Helper to create a hover color (slight white overlay for hover effect)
@@ -838,36 +838,39 @@ fn nav_item(
         .build(p)
 }
 
-/// Height of the window's titlebar band (points). Must match `Titlebar::new(..)` in
-/// main.rs — Rune draws the caption buttons (minimize/maximize/close) over this
-/// band's trailing edge.
-pub const TITLEBAR_H: f32 = 40.0;
+/// Height of the window's titlebar band (points) — OpenCode Desktop's Windows value
+/// (`shell/view/chrome.rs`'s `TITLEBAR_H`). Must match `Titlebar::new(..)` in main.rs:
+/// Rune draws the caption buttons (minimize/maximize/close) over this band's trailing
+/// edge.
+pub const TITLEBAR_H: f32 = 44.0;
 
-/// Build the titlebar band across the top of the window: app name + version on the
-/// left, on a `.window_drag()` region so the user can move the window. Rune's caption
-/// buttons occupy the trailing edge (`trailing` = `cx.chrome_insets().trailing`) —
-/// keep content clear of it with right padding.
-pub fn build_titlebar_band(t: rune::tok::Theme, trailing: f32) -> El {
-    row()
-        .window_drag()
-        .key("titlebar-band")
-        .w_full()
-        .h(TITLEBAR_H)
-        .fill(t.card)
-        .px(16.0)
-        .pr(trailing)
-        .center_y()
-        .gap(8.0)
-        .child(
-            text("⚡ Zapret GUI")
-                .font(type_::TITLE)
-                .color(t.text)
+/// Build the OpenCode-Desktop-style titlebar band: `rune_kit`'s `WindowTitlebar` — the
+/// same component the Desktop shell uses (`shell/view/titlebar.rs`). Height and the
+/// leading/trailing insets come from `cx.chrome_insets()`; the fill defaults to the kit's
+/// `bg_deep`; the app name + version sit at the leading position (14 pt in, as Desktop's
+/// Windows row); the bare stretch moves the window. `window_drag_thresholded` keeps a
+/// slight miss near the caption buttons from grabbing the window at once.
+pub fn build_titlebar_band(p: Paint, insets: ChromeInsets) -> El {
+    WindowTitlebar::from_insets(insets)
+        .key("titlebar")
+        .leading(
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(
+                    text("⚡ Zapret GUI")
+                        .font(p.k.ty.ui_medium)
+                        .color(p.k.c.text_base)
+                )
+                .child(
+                    text(format!("v{}", env!("CARGO_PKG_VERSION")))
+                        .font(p.k.ty.small)
+                        .color(p.k.c.text_muted)
+                )
         )
-        .child(
-            text(format!("v{}", env!("CARGO_PKG_VERSION")))
-                .font(type_::BODY)
-                .color(t.text_secondary)
-        )
+        .build(&p.k)
+        .role("group")
+        .window_drag_thresholded()
 }
 
 /// Build the full settings shell (sidebar + pane header + body) replacing the

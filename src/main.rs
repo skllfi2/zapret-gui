@@ -129,9 +129,10 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let dark = s.dark.unwrap_or(cx.system_dark());
     let t = tok::theme(dark);
 
-    // Titlebar band (app name + version). Rune draws the caption buttons over its
-    // trailing edge — chrome_insets.trailing says what they take; keep content clear.
-    let band = views::build_titlebar_band(t, cx.chrome_insets().trailing);
+    // Titlebar band in OpenCode Desktop's style (44pt, bg_deep, WindowTitlebar):
+    // Rune draws the caption buttons over its trailing edge; from_insets reserves
+    // room for them and the band's height follows the declared titlebar.
+    let band = views::build_titlebar_band(p, cx.chrome_insets());
 
     // Settings shell under the band: the slot grows into the remaining height.
     let shell = views::build_settings_shell(s, p, t);
