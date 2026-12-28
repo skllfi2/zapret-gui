@@ -148,4 +148,68 @@ mod tests {
             zapret_gui::updater::ProgramUpdateStatus::NotConfigured
         ));
     }
+
+    #[test]
+    fn test_filtered_strategies() {
+        use zapret_gui::zapret::Strategy;
+
+        let mut state = AppState::new();
+        // The test binary runs from target/debug/deps — the strategy *.bat files
+        // sit next to zapret-gui.exe, not there — so the list is injected.
+        state.strategies = vec![
+            Strategy { name: "general".into(), file_name: "general.bat".into(), args: vec!["--x".into()] },
+            Strategy { name: "general (ALT)".into(), file_name: "general (ALT).bat".into(), args: vec![] },
+            Strategy { name: "general (SIMPLE FAKE)".into(), file_name: "general (SIMPLE FAKE).bat".into(), args: vec![] },
+        ];
+
+        // An empty filter matches everything…
+        assert_eq!(state.filtered_strategies().len(), 3);
+        // …a case-insensitive substring narrows it…
+        state.strategy_filter.text = "alt".to_string();
+        let hits = state.filtered_strategies();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].name, "general (ALT)");
+        // …a query without matches empties the list…
+        state.strategy_filter.text = "no-such-xyz".to_string();
+        assert!(state.filtered_strategies().is_empty());
+        // …and whitespace is not a query.
+        state.strategy_filter.text = "   ".to_string();
+        assert_eq!(state.filtered_strategies().len(), 3);
+    }
+
+    #[test]
+    fn test_parse_os_info() {
+        use zapret_gui::app::parse_os_info;
+
+        let dump = "
+HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion
+    ProductName    REG_SZ    Windows 11 Pro
+    CurrentBuild    REG_SZ    26200
+    CurrentBuildNumber    REG_SZ    26200
+    DisplayVersion    REG_SZ    25H2
+";
+        assert_eq!(parse_os_info(dump), "Windows 11 Pro · сборка 26200");
+        // An empty dump falls back…
+        assert_eq!(parse_os_info(""), "Windows");
+        // …and a product-only dump drops the build part.
+        assert_eq!(
+            parse_os_info("    ProductName    REG_SZ    Windows 10 Pro"),
+            "Windows 10 Pro"
+        );
+    }
+
+    #[test]
+    fn test_zapret_binary_version_from() {
+        use zapret_gui::app::zapret_binary_version_from;
+
+        let dir = tempfile::tempdir().unwrap();
+        // Missing version.txt → the placeholder…
+        assert_eq!(zapret_binary_version_from(dir.path()), "—");
+        // …the seeded version trims to the bare string…
+        std::fs::write(dir.path().join("version.txt"), "2.1.0\n").unwrap();
+        assert_eq!(zapret_binary_version_from(dir.path()), "2.1.0");
+        // …and an empty one is the placeholder again.
+        std::fs::write(dir.path().join("version.txt"), "  \n").unwrap();
+        assert_eq!(zapret_binary_version_from(dir.path()), "—");
+    }
 }

@@ -1,4 +1,4 @@
-use std::process::Child;
+use std::process::{Child, Command};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use rune::TextEdit;
@@ -28,6 +28,118 @@ pub fn zapret_root() -> PathBuf {
         .ok()
         .and_then(|p| p.parent().map(|p| p.to_path_buf()))
         .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// The zapret binaries version: version.txt next to the exe (seeded with the
+/// bundled version at first start, refreshed by binary updates), "—" when missing.
+pub fn zapret_binary_version() -> String {
+    zapret_binary_version_from(&zapret_root())
+}
+
+/// [`zapret_binary_version`] over an explicit directory — the testable half.
+pub fn zapret_binary_version_from(dir: &Path) -> String {
+    std::fs::read_to_string(dir.join("version.txt"))
+        .map(|v| v.trim().to_string())
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "—".to_string())
+}
+
+/// The value after the `REG_SZ` type marker on a `reg query` line (None when the
+/// line carries none or the value is empty).
+fn reg_sz_value(line: &str) -> Option<String> {
+    let t = line.trim();
+    let idx = t.to_lowercase().find("reg_sz")?;
+    let value = t[idx + "reg_sz".len()..].trim();
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
+/// Parse a `reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion"` dump
+/// into a human-readable OS line: "Windows 11 Pro · сборка 26200" — whatever
+/// parts the dump carries; "Windows" when none (the About page's fallback).
+pub fn parse_os_info(reg_output: &str) -> String {
+    let mut product = String::new();
+    let mut build = String::new();
+    for line in reg_output.lines() {
+        let t = line.trim().to_lowercase();
+        let value = reg_sz_value(line);
+        if t.starts_with("productname") {
+            product = value.unwrap_or_default();
+        } else if (t.starts_with("currentbuildnumber") || t.starts_with("currentbuild"))
+            && build.is_empty()
+        {
+            build = value.unwrap_or_default();
+        }
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if !product.is_empty() {
+        parts.push(product);
+    }
+    if !build.is_empty() {
+        parts.push(format!("сборка {}", build));
+    }
+    if parts.is_empty() {
+        "Windows".to_string()
+    } else {
+        parts.join(" · ")
+    }
+}
+
+/// The OS description, fetched once per process (the About page's row) — the
+/// reg.exe query runs at most one time no matter how many states are built.
+fn os_info_cached() -> String {
+    static CACHE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CACHE.get_or_init(fetch_os_info).clone()
+}
+
+/// Read the OS description (reg.exe, no console window): the About page's
+/// "Операционная система" row. Falls back to "Windows" on any failure.
+pub fn fetch_os_info() -> String {
+    let key = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    let mut cmd = Command::new("reg");
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    match cmd.args(["query", key]).output() {
+        Ok(output) if output.status.success() => {
+            parse_os_info(&String::from_utf8_lossy(&output.stdout))
+        }
+        _ => "Windows".to_string(),
+    }
+}
+
+/// Open a URL in the default browser (ShellExecuteExW "open") — the About
+/// page's project links.
+pub fn open_url_in_browser(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::Shell::{SHELLEXECUTEINFOW, ShellExecuteExW};
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        use windows::core::PCWSTR;
+        // Null-terminated wide buffer outliving the call (the PCWSTR tuple-struct
+        // pattern from relaunch_as_admin).
+        let wide: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            let mut sei = SHELLEXECUTEINFOW {
+                cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+                lpVerb: windows::core::w!("open"),
+                lpFile: PCWSTR(wide.as_ptr()),
+                nShow: SW_SHOWNORMAL.0,
+                ..Default::default()
+            };
+            ShellExecuteExW(&mut sei)
+                .map_err(|e| format!("Не удалось открыть ссылку в браузере: {}", e))?;
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = url;
+        Err("Открытие ссылок поддерживается только на Windows".to_string())
+    }
 }
 
 /// Application sections for navigation
@@ -110,6 +222,12 @@ pub struct AppState {
     // UI: settings shell (resizable/collapsible sidebar)
     pub sidebar: SidebarState,
     pub shell_style: ShellStyle,
+    // UI: strategy search filter (case-insensitive substring over names)
+    pub strategy_filter: TextEdit,
+    // About page: OS description, cached at start (e.g. "Windows 11 Pro · сборка 26200")
+    pub os_info: String,
+    // About page: zapret binaries version (version.txt next to the exe), cached at start
+    pub zapret_version: String,
 }
 
 impl AppState {
@@ -125,6 +243,10 @@ impl AppState {
 
         // Clean up the replaced binary of a previous program self-update
         ProgramUpdater::cleanup_old_binary();
+
+        // About page: OS description (cached per process) and zapret binaries version
+        state.os_info = os_info_cached();
+        state.zapret_version = zapret_binary_version();
         
         // Restore last active section
         state.active_section = match state.settings.last_section {
@@ -611,6 +733,16 @@ impl AppState {
     /// Look up a strategy by its display/registry name (the file's stem).
     pub fn strategy(&self, name: &str) -> Option<&Strategy> {
         self.strategies.iter().find(|s| s.name == name)
+    }
+
+    /// The strategies matching the search filter — a case-insensitive substring
+    /// over names; an empty (or whitespace) filter matches everything.
+    pub fn filtered_strategies(&self) -> Vec<&Strategy> {
+        let q = self.strategy_filter.text.trim().to_lowercase();
+        self.strategies
+            .iter()
+            .filter(|st| q.is_empty() || st.name.to_lowercase().contains(&q))
+            .collect()
     }
 
     /// Start a strategy using winws2.exe

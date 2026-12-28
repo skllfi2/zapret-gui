@@ -3,7 +3,7 @@
 //! This module contains all the view building functions separated from main.rs
 //! for better testability and maintainability.
 
-use crate::app::{AppState, Section, EditingList};
+use crate::app::{AppState, Section, EditingList, open_url_in_browser, zapret_root};
 use crate::updater::ProgramUpdateStatus;
 use crate::zapret::settings::{GameFilterMode, YoutubeWsMode};
 use rune::{ChromeInsets, Color, El, ScrollSpec, Tx, col, el, icon, row, text, text_input, TextStyle};
@@ -222,39 +222,66 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
                 .build(p),
         );
 
-    // The picker: one row per strategy file, the selected one highlighted; a row
-    // whose winws2 command line could not be read stays listed with a hint.
+    // Search: the kit's plain single-line field with the search glyph — narrows
+    // the 24-file list to what the user types (case-insensitive substring).
+    let search = rune_kit::TextInput::new(&s.strategy_filter)
+        .plain()
+        .placeholder("Поиск стратегии…")
+        .label("Поиск стратегии")
+        .leading_icon(p.k.glyph.search)
+        .leading_icon_size(14.0)
+        .width(None)
+        .on_edit(|s: &mut AppState| &mut s.strategy_filter)
+        .build(p.k);
+
+    // The list: one Rune row per strategy — the selected one gets a check mark
+    // and the pressed fill, a file whose winws2 command line could not be read
+    // stays listed with a warning mark and a hint. Rows sit directly on the
+    // panel (no inner box), as the shell's own lists do.
     let c = &p.k.c;
+    let filtered = s.filtered_strategies();
     let mut picker = col()
         .key("strategy-picker")
         .w_full()
-        .h(240.0)
-        .fill(t.bg)
-        .radius(6.0)
-        .px(4.0)
-        .py(6.0)
+        .h(300.0)
         .gap(2.0)
         .scroll(ScrollSpec::default());
-    if s.strategies.is_empty() {
+    if filtered.is_empty() {
         picker = picker.child(
-            text("Стратегии не найдены — *.bat должны лежать рядом с приложением")
-                .font(type_::BODY)
-                .color(t.text_secondary)
-                .px(8.0)
+            text(if s.strategies.is_empty() {
+                "Стратегии не найдены — *.bat должны лежать рядом с приложением"
+            } else {
+                "Ничего не найдено — измените запрос"
+            })
+            .font(type_::BODY)
+            .color(t.text_secondary)
+            .px(8.0)
+            .py(8.0)
         );
     }
-    for st in &s.strategies {
+    for st in filtered {
         let selected = s.selected_strategy.as_deref() == Some(st.name.as_str());
         let name = st.name.clone();
         let broken = st.args.is_empty();
         let row_name = name.clone();
+        // A reserved leading column keeps every name on one spine: check when
+        // selected, warning when the command line is unreadable, empty otherwise.
+        let leading = if selected {
+            icon(&icons::CHECK, 15.0).color(c.icon_accent)
+        } else if broken {
+            icon(&icons::WARNING, 15.0).color(p.warning())
+        } else {
+            el().size(15.0, 15.0).a11y_hidden()
+        };
         let mut item = row()
             .key(format!("strategy-{}", name))
             .role("button")
             .label(row_name.clone())
             .w_full()
+            .h(32.0)
             .px(10.0)
-            .py(7.0)
+            .gap(8.0)
+            .center_y()
             .radius(6.0)
             .fill(if selected { c.pressed } else { Color::TRANSPARENT })
             .hover(c.hover)
@@ -262,11 +289,7 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
                 s.selected_strategy = Some(row_name.clone());
                 tx.instant();
             })
-            .child(
-                text(if selected { "●" } else { "○" })
-                    .font(type_::BODY)
-                    .color(if selected { c.text_base } else { c.text_muted })
-            )
+            .child(leading.a11y_hidden())
             .child(
                 text(name)
                     .font(type_::BODY)
@@ -275,18 +298,42 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
                     .truncate()
             );
         if broken {
-            item = item
-                .child(text("нет команды").font(type_::BODY).color(t.text_secondary));
+            item = item.child(
+                text("нет команды").font(type_::BODY).color(t.text_secondary)
+            );
         }
         picker = picker.child(item);
     }
+
+    // The selected strategy's real winws2 command line — what "Запустить" will
+    // run and what the service would get (the parsed *.bat line, substitutions
+    // applied). Shown so the choice is never a blind one.
+    let selected_details: Option<El> = s.selected_strategy.as_ref().and_then(|name| {
+        let st = s.strategies.iter().find(|st| st.name == *name)?;
+        let command = if st.args.is_empty() {
+            "Командная строка winws2 недоступна — файл не разобран".to_string()
+        } else {
+            format!("winws2.exe {}", st.args.join(" "))
+        };
+        Some(
+            SettingsSection::new("strategy-details", "Выбранная стратегия")
+                .row(
+                    SettingsRow::new("strategy-command", st.name.clone())
+                        .description(command)
+                        .build(p),
+                )
+                .build(p),
+        )
+    });
 
     col()
         .gap(16.0)
         .child(build_loading_indicator(s, t))
         .child(build_error_message(s, p, t))
         .child(strategy_section.build(p))
+        .child(search)
         .child(picker)
+        .children(selected_details)
         .child(
             row()
                 .gap(12.0)
@@ -917,16 +964,95 @@ pub fn mount_command_palette(s: &AppState, p: Paint, layer: &mut Vec<El>) {
 }
 
 
-/// Build the about section view (AboutPane + status)
+/// Build the about section view: identity (AboutPane with a tagline, an app mark
+/// and a copyright), then the purpose, system info and project links, then the
+/// live status. The update cards stay in Settings → Программа / Обновления
+/// бинарников — AboutPane's own update card ships untranslated English strings.
 pub fn build_about_section(s: &AppState, p: Paint) -> El {
     let version = env!("CARGO_PKG_VERSION");
     let app_name = "Zapret GUI";
 
-    // AboutPane: app identity only. The update cards live in Settings → Программа
-    // / Обновления бинарников — AboutPane's own card ships untranslated English
-    // strings ("Updates" / "Software update" / "Install and Relaunch").
+    // The app mark: a globe on a raised square — the same identity the titlebar
+    // carries, at AboutPane's 64 pt.
+    let mark = row()
+        .key("app-mark")
+        .size(64.0, 64.0)
+        .radius(14.0)
+        .center()
+        .fill(p.k.c.layer_02)
+        .child(icon(&icons::GLOBE, 30.0).color(p.k.c.icon_base).a11y_hidden());
+
     let about_pane = AboutPane::new(app_name, version)
         .channel(Channel::Stable)
+        .tagline("Обход DPI-блокировок на Windows — служба, стратегии и фильтры zapret в одном окне")
+        .mark(mark)
+        .copyright("Zapret GUI · обход DPI-блокировок на Windows")
+        .build(p);
+
+    // What the program is, in one row.
+    let purpose_section = SettingsSection::new("purpose", "О программе")
+        .row(
+            SettingsRow::new("purpose-text", "Назначение")
+                .description("Графическая оболочка для zapret — обхода DPI-блокировок на Windows. Управляет службой zapret (winws2 + WinDivert), стратегиями обхода из general*.bat, фильтрами игрового трафика и WebSocket-профилем YouTube. Диагностика — только чтение, без изменений системы.")
+                .build(p),
+        )
+        .build(p);
+
+    // System info: everything a bug report or a support conversation needs.
+    let system_section = SettingsSection::new("system", "Системная информация")
+        .row(
+            SettingsRow::new("os", "Операционная система")
+                .description(s.os_info.clone())
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("gui-version", "Версия приложения")
+                .description(format!("v{} · канал Stable", version))
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("zapret-version", "Бинарники zapret")
+                .description(format!("v{} (version.txt)", s.zapret_version))
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("install-path", "Каталог установки")
+                .description(zapret_root().display().to_string())
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("strategies-count", "Доступно стратегий")
+                .description(format!("{}", s.strategies.len()))
+                .build(p),
+        )
+        .build(p);
+
+    // Project links: rows open the repo in the default browser. Own section
+    // rather than AboutPane's — its "Links" header ships untranslated English.
+    let link_row = |key: &'static str, title: &'static str, detail: &'static str, url: &'static str| {
+        SettingsRow::new(key, title)
+            .icon(&icons::GITHUB)
+            .description(detail)
+            .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+                if let Err(e) = open_url_in_browser(url) {
+                    s.toasts.push(Toast::danger("Не удалось открыть ссылку").description(e), tx);
+                }
+            })
+            .build(p)
+    };
+    let links_section = SettingsSection::new("links", "Проекты и ссылки")
+        .row(link_row(
+            "link-zapret",
+            "Zapret — оригинальный проект",
+            "github.com/bol-van/zapret",
+            "https://github.com/bol-van/zapret",
+        ))
+        .row(link_row(
+            "link-flowseal",
+            "Zapret Discord YouTube (Flowseal)",
+            "Сборка бинарников winws2 / WinDivert — github.com/Flowseal/zapret-discord-youtube",
+            "https://github.com/Flowseal/zapret-discord-youtube",
+        ))
         .build(p);
 
     let status_info = col()
@@ -951,10 +1077,15 @@ pub fn build_about_section(s: &AppState, p: Paint) -> El {
     col()
         .gap(16.0)
         .child(about_pane)
+        .child(purpose_section)
+        .child(system_section)
+        .child(links_section)
         .child(status_info)
 }
 
-/// Build one sidebar navigation item (polished Anomaly NavItem with icon).
+/// Build one sidebar navigation item (polished Anomaly NavItem with icon),
+/// optionally with a trailing slot at the item's end (a status pill, a count —
+/// the kit's showcase pattern).
 fn nav_item(
     s: &AppState,
     p: Paint,
@@ -962,16 +1093,20 @@ fn nav_item(
     key: &str,
     icon: &'static rune::Icon,
     title: &str,
+    trailing: Option<El>,
 ) -> El {
     let is_active = s.active_section == section;
-    NavItem::new(key, icon, title)
+    let mut item = NavItem::new(key, icon, title)
         .selected(is_active)
         .shell(s.shell_style)
         .on_press(move |s: &mut AppState| {
             s.active_section = section;
             s.save_settings();
-        })
-        .build(p)
+        });
+    if let Some(trailing) = trailing {
+        item = item.trailing(trailing);
+    }
+    item.build(p)
 }
 
 /// Height of the window's titlebar band (points) — OpenCode Desktop's Windows value
@@ -1149,46 +1284,47 @@ pub fn build_settings_shell(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
     // to the sidebar's foot (OpenCode Desktop's pattern — the shell lays the foot
     // out under a growing spacer). In compact mode (< 800 pt) the nav is one
     // scrolling strip and the foot is not rendered, so every section stays in it.
+    //
+    // The live service status rides the Служба item's trailing slot — the same row
+    // as the button that opens the section (the kit's showcase trailing-pill
+    // pattern), so status and control never drift apart. Compact mode keeps the
+    // strip clean and puts a compact pill in the top bar's tools instead.
     let compact = p.layout.compact_nav;
+    let service_tone = if s.service_running { Tone::Success } else { Tone::Muted };
+    let service_label = if s.service_running { "Запущен" } else { "Остановлен" };
+    let service_trailing = if compact {
+        None
+    } else {
+        Some(
+            StatusPill::new(service_label)
+                .key("service-status")
+                .tone(service_tone)
+                .compact(true)
+                .build(p),
+        )
+    };
     let nav = if compact {
         vec![
-            nav_item(s, p, Section::Service, "nav-service", &icons::SERVER, "Служба"),
-            nav_item(s, p, Section::Strategies, "nav-strategies", &icons::GLOBE, "Стратегии"),
-            nav_item(s, p, Section::Settings, "nav-settings", &icons::SLIDERS, "Настройки"),
-            nav_item(s, p, Section::Diagnostics, "nav-diagnostics", &icons::MAGNIFYING_GLASS, "Диагностика"),
-            nav_item(s, p, Section::Logs, "nav-logs", &icons::CONSOLE, "Логи"),
-            nav_item(s, p, Section::About, "nav-about", &icons::INFO, "О программе"),
+            nav_item(s, p, Section::Service, "nav-service", &icons::SERVER, "Служба", None),
+            nav_item(s, p, Section::Strategies, "nav-strategies", &icons::GLOBE, "Стратегии", None),
+            nav_item(s, p, Section::Settings, "nav-settings", &icons::SLIDERS, "Настройки", None),
+            nav_item(s, p, Section::Diagnostics, "nav-diagnostics", &icons::MAGNIFYING_GLASS, "Диагностика", None),
+            nav_item(s, p, Section::Logs, "nav-logs", &icons::CONSOLE, "Логи", None),
+            nav_item(s, p, Section::About, "nav-about", &icons::INFO, "О программе", None),
         ]
     } else {
         vec![
-            nav_item(s, p, Section::Service, "nav-service", &icons::SERVER, "Служба"),
-            nav_item(s, p, Section::Strategies, "nav-strategies", &icons::GLOBE, "Стратегии"),
-            nav_item(s, p, Section::Diagnostics, "nav-diagnostics", &icons::MAGNIFYING_GLASS, "Диагностика"),
-            nav_item(s, p, Section::Logs, "nav-logs", &icons::CONSOLE, "Логи"),
+            nav_item(s, p, Section::Service, "nav-service", &icons::SERVER, "Служба", service_trailing),
+            nav_item(s, p, Section::Strategies, "nav-strategies", &icons::GLOBE, "Стратегии", None),
+            nav_item(s, p, Section::Diagnostics, "nav-diagnostics", &icons::MAGNIFYING_GLASS, "Диагностика", None),
+            nav_item(s, p, Section::Logs, "nav-logs", &icons::CONSOLE, "Логи", None),
         ]
     };
 
-    // Live service status: the running state's pulsing dot + a tonal pill. In the
-    // sidebar foot it rides the nav text spine (sidebar_px inset, as the kit's own
-    // showcase foot does); in compact mode a compact pill takes the top bar's tools.
-    let service_tone = if s.service_running { Tone::Success } else { Tone::Muted };
-    let service_label = if s.service_running { "Запущен" } else { "Остановлен" };
-    let service_row = row()
-        .key("service-status")
-        .gap(6.0)
-        .center_y()
-        .px(p.m.sidebar_px)
-        .pt(6.0)
-        .child(
-            if s.service_running { p.pulsing_dot(Tone::Success) } else { p.pulsing_dot(Tone::Muted) }
-        )
-        .child(
-            StatusPill::new(service_label).tone(service_tone).build(p)
-        );
-
     // Sidebar foot: a hairline off the list above (the kit's showcase foot pattern),
-    // then Настройки and О программе as nav items — same pills, same spine — and the
-    // service status. Admin rights moved to the titlebar (see admin_control).
+    // then Настройки and О программе as nav items — same pills, same spine. Admin
+    // rights live in the titlebar (see admin_control); the service status rides the
+    // Служба item.
     let foot_rule = el()
         .key("sidebar-foot-rule")
         .w_full()
@@ -1201,9 +1337,8 @@ pub fn build_settings_shell(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
         .pt(6.0)
         .gap(2.0)
         .child(foot_rule)
-        .child(nav_item(s, p, Section::Settings, "nav-settings", &icons::SLIDERS, "Настройки"))
-        .child(nav_item(s, p, Section::About, "nav-about", &icons::INFO, "О программе"))
-        .child(service_row);
+        .child(nav_item(s, p, Section::Settings, "nav-settings", &icons::SLIDERS, "Настройки", None))
+        .child(nav_item(s, p, Section::About, "nav-about", &icons::INFO, "О программе", None));
 
     let title = match s.active_section {
         Section::Service => "Служба",
