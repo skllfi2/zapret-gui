@@ -9,6 +9,8 @@ use zapret_gui::tray::TrayIcon;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Application name
 pub const APP_NAME: &str = "Zapret GUI";
+/// Intended window content size in logical points.
+pub const WINDOW_SIZE: (f32, f32) = (900.0, 650.0);
 
 /// Global shortcut handler (Ctrl+Alt+T): toggle light/dark theme.
 /// Must be a plain `fn` (no captures) per `App::global_shortcut` signature.
@@ -20,6 +22,23 @@ fn global_toggle_theme(s: &mut AppState, tx: &mut Tx) {
 }
 
 fn main() {
+    // Establish DPI awareness BEFORE winit/tao query the monitor scale. tao's
+    // EventLoop::new asks for PER_MONITOR_AWARE_V2, but its monitor scale query
+    // (GetDpiForMonitor via shcore) is incompatible with V2 contexts: it fails and
+    // winit falls back to scale 1.0, so the window opened at physical 900x650 on a
+    // 130% display instead of 1170x845 (logical 692x500 for the shell's layout —
+    // below the 800pt compact-nav breakpoint, and everything rendered too small).
+    // Setting PER_MONITOR_AWARE (V1) here keeps GetDpiForMonitor working; tao's own
+    // become_dpi_aware() then no-ops (awareness cannot be re-set) and the window is
+    // created at the correct physical size with the runtime scale matching.
+    #[cfg(target_os = "windows")]
+    unsafe {
+        use windows::Win32::UI::HiDpi::{
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE, SetProcessDpiAwarenessContext,
+        };
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE);
+    }
+
     env_logger::init();
 
     // Initialize tray icon
@@ -86,7 +105,7 @@ fn main() {
         families: rune_theme_opencode::FAMILIES,
         poll: Some(poll),
         on_key: Some(on_key),
-        ..AppSpec::new(APP_NAME, (900.0, 650.0), AppState::new, view)
+        ..AppSpec::new(APP_NAME, WINDOW_SIZE, AppState::new, view)
     };
 
     // Windows: no native titlebar — Rune draws its own frame with caption buttons
