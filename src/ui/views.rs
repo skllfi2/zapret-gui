@@ -629,8 +629,12 @@ pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme) ->
         .tone(ButtonTone::Primary)
         .key("run-diagnostics")
         .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
-            s.run_diagnostics();
-            s.toasts.push(Toast::new("Диагностика завершена").tone(Tone::Accent), tx);
+            // Success → a success toast (the report is on the page); failures
+            // keep run_diagnostics' red callout with the failed-check count.
+            let ok = s.run_diagnostics();
+            if ok {
+                s.toasts.push(Toast::success("Диагностика завершена успешно"), tx);
+            }
             tx.instant();
         })
         .build(p);

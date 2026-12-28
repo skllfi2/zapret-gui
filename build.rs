@@ -1,10 +1,15 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn main() {
-    // Copy zapret binaries and scripts to output directory
+    // Copy zapret binaries and scripts next to the executable: the app's
+    // zapret_root() is the exe's directory. OUT_DIR's layout varies between
+    // cargo releases (build/<pkg>-<hash>/out vs build/<pkg>/<hash>/out since
+    // cargo 1.101), so a fixed number of parent() hops lands in the wrong
+    // place on one of them — walk up to the profile directory (debug/release)
+    // and take its parent as the target dir.
     let out_dir = std::env::var("OUT_DIR").unwrap();
-    let target_dir = Path::new(&out_dir).parent().unwrap().parent().unwrap();
+    let target_dir = profile_target_dir(Path::new(&out_dir));
 
     let zapret_dir = Path::new("zapret");
     
@@ -76,9 +81,33 @@ fn main() {
     println!("cargo:rerun-if-changed=zapret/");
 }
 
+/// The profile directory (`target/debug`, `target/release`, …) the build
+/// script's OUT_DIR lives under — the directory the executable lands in.
+/// Walks up from OUT_DIR to the first `debug`/`release` segment — immune to
+/// cargo's build-dir layout changes (`build/<pkg>-<hash>/out` vs
+/// `build/<pkg>/<hash>/out`). Falls back to `<manifest>/target/<PROFILE>` for
+/// custom `--profile` names (cargo sets PROFILE for build scripts).
+fn profile_target_dir(out_dir: &Path) -> PathBuf {
+    let mut cur = Some(out_dir);
+    while let Some(dir) = cur {
+        let named = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if named == "debug" || named == "release" {
+            return dir.to_path_buf();
+        }
+        cur = dir.parent();
+    }
+    let profile = std::env::var("PROFILE").unwrap_or_else(|_| "debug".to_string());
+    Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by cargo"))
+        .join("target")
+        .join(profile)
+}
+
 /// Recursively copy files from `src` to `dst`, skipping anything already in `dst`.
 fn copy_missing_tree(src: &Path, dst: &Path) {
     let Ok(entries) = fs::read_dir(src) else { return };
+    // The tree's own root: top-level files copy into it, so it must exist
+    // (subdirectories get their own create_dir_all below).
+    fs::create_dir_all(dst).ok();
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name();

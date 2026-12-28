@@ -111,10 +111,13 @@ fn main() {
     // Windows: no native titlebar — Rune draws its own frame with caption buttons
     // (minimize/maximize/close) over the trailing edge of the titlebar band, like
     // Electron's titleBarOverlay. borderless(true) ignores the titlebar, so it is gone.
+    // centered(): open in the middle of the work area (taskbar excluded) instead
+    // of wherever the window manager drops a new window.
     let app = App::new(spec)
         .color_scheme(ColorScheme::Dark)
         .global_shortcut("ctrl+alt+t", global_toggle_theme)
-        .titlebar(Titlebar::new(views::TITLEBAR_H));
+        .titlebar(Titlebar::new(views::TITLEBAR_H))
+        .centered();
 
     app.run();
 

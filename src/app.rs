@@ -270,25 +270,29 @@ impl AppState {
         }
     }
 
-    /// Run diagnostics (the original's 18 read-only checks, service.bat:389-711)
-    pub fn run_diagnostics(&mut self) {
+    /// Run diagnostics (the original's 18 read-only checks, service.bat:389-711).
+    /// Returns true when every check passed — the view turns that into a success
+    /// toast. Success is not an error (no red callout); failures keep one, with
+    /// the full report on the page.
+    pub fn run_diagnostics(&mut self) -> bool {
         self.set_loading(true, "Запуск диагностики...");
         self.clear_error();
         self.log("Running diagnostics...");
-        
+
         // Use the new aggregated report API
         let report = Diagnostics::run_full_diagnostics();
-        
+
         self.diagnostics_output = report.detailed_report();
         self.log(report.summary());
         self.set_loading(false, "");
-        
-        if report.all_passed() {
-            self.set_error("Диагностика завершена успешно");
-        } else {
-            self.set_error(format!("Диагностика завершена с ошибками: {}/{} проверок провалено", 
-                report.failed_checks, report.total_checks));
+
+        if !report.all_passed() {
+            self.set_error(format!(
+                "Диагностика завершена с ошибками: {}/{} проверок провалено",
+                report.failed_checks, report.total_checks
+            ));
         }
+        report.all_passed()
     }
 
     /// Check if running with admin privileges
@@ -444,7 +448,7 @@ impl AppState {
             .map(|p| p.join("bin").join("winws2.exe"))
             .ok_or_else(|| {
                 self.set_loading(false, "");
-                self.set_error("Не удалось constructing путь к bin");
+                self.set_error("Не удалось построить путь к bin");
                 "Failed to construct bin path"
             })?;
 
@@ -504,7 +508,7 @@ impl AppState {
                 }
                 self.check_service_status();
                 self.set_loading(false, "");
-                self.set_error("Служба установлена успешно");
+                // Success is not an error: the view pushes the success toast.
                 Ok(())
             }
             Err(e) => {
@@ -653,7 +657,7 @@ impl AppState {
             .map(|p| p.join("bin").join("winws2.exe"))
             .ok_or_else(|| {
                 self.set_loading(false, "");
-                self.set_error("Не удалось constructing путь к bin");
+                self.set_error("Не удалось построить путь к bin");
                 "Failed to construct bin path"
             })?;
 
@@ -685,7 +689,7 @@ impl AppState {
                     self.logs.push(format!("Warning: {}", e));
                 }
                 self.set_loading(false, "");
-                self.set_error(format!("Стратегия {} запущена", strategy_name));
+                // Success is not an error: the view pushes the success toast.
                 Ok(())
             }
             Err(e) => {
