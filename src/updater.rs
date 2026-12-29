@@ -430,6 +430,28 @@ pub struct ProgramUpdateInfo {
     pub setup_url: Option<String>,
     /// SHA256 hex of that asset.
     pub setup_checksum: Option<String>,
+    /// Size in bytes of the setup asset (0 when the release has none).
+    pub setup_size: u64,
+}
+
+/// The download size (bytes) of the asset the self-update will actually fetch
+/// for a copy of the given install type — the `*setup*.exe` installer for an
+/// owned (setup.exe) install, the bare `zapret-gui.exe` for a build-tree copy.
+/// Falls back to the other asset when the preferred one is absent from the
+/// release, so the figure a view shows matches what [`ProgramUpdater::apply`]
+/// downloads (and not the other asset's size).
+pub fn applicable_update_size(info: &ProgramUpdateInfo, owned: bool) -> u64 {
+    if owned {
+        if info.setup_url.is_some() {
+            info.setup_size
+        } else {
+            info.exe_size
+        }
+    } else if info.exe_url.is_some() {
+        info.exe_size
+    } else {
+        info.setup_size
+    }
 }
 
 /// Status of a program update check.
@@ -543,6 +565,7 @@ pub fn classify_program_release(
         exe_size: exe_asset.and_then(|a| a["size"].as_u64()).unwrap_or(0),
         setup_url: setup_asset.map(url_of),
         setup_checksum: setup_asset.map(digest_of),
+        setup_size: setup_asset.and_then(|a| a["size"].as_u64()).unwrap_or(0),
     }))
 }
 

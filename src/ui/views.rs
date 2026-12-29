@@ -5,7 +5,7 @@
 
 use crate::app::{AppState, Section, EditingList, open_url_in_browser, zapret_root};
 use crate::testing::TestKind;
-use crate::updater::ProgramUpdateStatus;
+use crate::updater::{applicable_update_size, is_owned_install, ProgramUpdateStatus};
 use crate::zapret::settings::{GameFilterMode, YoutubeWsMode};
 use rune::{ChromeInsets, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune::tok::type_;
@@ -459,10 +459,13 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
             format!("Установлена последняя версия v{}", env!("CARGO_PKG_VERSION"))
         }
         ProgramUpdateStatus::Available(info) => {
-            // The bare-exe size when the release carries one; a setup-only
-            // release has exe_size 0 and simply omits the figure.
-            let size = if info.exe_size > 0 {
-                format!(", {:.1} МБ", info.exe_size as f64 / 1_048_576.0)
+            // Show the size of the asset THIS copy's install type actually
+            // downloads (the setup installer for an owned install, the bare exe
+            // for a build-tree copy), so the figure matches the handoff rather
+            // than the other asset's size.
+            let size_bytes = applicable_update_size(info, is_owned_install());
+            let size = if size_bytes > 0 {
+                format!(", {:.1} МБ", size_bytes as f64 / 1_048_576.0)
             } else {
                 String::new()
             };

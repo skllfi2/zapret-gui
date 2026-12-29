@@ -205,6 +205,7 @@ mod tests {
                 assert_eq!(info.exe_size, 12345);
                 assert_eq!(info.setup_url.as_deref(), Some("https://example/setup"));
                 assert_eq!(info.setup_checksum.as_deref(), Some("def456"));
+                assert_eq!(info.setup_size, 999);
             }
             other => panic!("expected Available, got {:?}", other),
         }
@@ -241,6 +242,44 @@ mod tests {
         // The rune-update receipt beside the exe → an owned install.
         std::fs::write(dir.path().join("install.json"), "{}").unwrap();
         assert!(has_install_receipt(dir.path()));
+    }
+
+    #[test]
+    fn test_applicable_update_size() {
+        use zapret_gui::updater::{
+            applicable_update_size, classify_program_release, ProgramUpdateStatus,
+        };
+        let available = |json: serde_json::Value| match classify_program_release(200, &json, "0.1.0") {
+            Ok(ProgramUpdateStatus::Available(info)) => info,
+            other => panic!("expected Available, got {:?}", other),
+        };
+
+        // Both assets: an owned copy downloads the setup, a build-tree copy the exe.
+        let both = available(serde_json::json!({
+            "tag_name": "0.2.0",
+            "assets": [
+                {"name": "zapret-gui.exe", "browser_download_url": "https://example/exe", "size": 12345},
+                {"name": "zapret-gui-windows-x86_64-setup.exe", "browser_download_url": "https://example/setup", "size": 999}
+            ]
+        }));
+        assert_eq!(applicable_update_size(&both, true), 999);
+        assert_eq!(applicable_update_size(&both, false), 12345);
+
+        // Setup-only: even a dev copy falls back to the setup (the only asset).
+        let setup_only = available(serde_json::json!({
+            "tag_name": "0.2.0",
+            "assets": [{"name": "zapret-gui-windows-x86_64-setup.exe", "browser_download_url": "https://example/setup", "size": 777}]
+        }));
+        assert_eq!(applicable_update_size(&setup_only, false), 777);
+        assert_eq!(applicable_update_size(&setup_only, true), 777);
+
+        // Exe-only: an owned copy falls back to the exe.
+        let exe_only = available(serde_json::json!({
+            "tag_name": "0.2.0",
+            "assets": [{"name": "zapret-gui.exe", "browser_download_url": "https://example/exe", "size": 555}]
+        }));
+        assert_eq!(applicable_update_size(&exe_only, true), 555);
+        assert_eq!(applicable_update_size(&exe_only, false), 555);
     }
 
     #[test]
