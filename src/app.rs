@@ -3,8 +3,23 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use rune::TextEdit;
-use anomaly_rune_ui::{ToastHost, ConfirmState, PaletteState, SidebarState, ShellStyle};
+use rune::{TextEdit, Tx};
+use anomaly_rune_ui::{
+    PickerState, Toast, ToastHost, ConfirmState, PaletteState, SidebarState, ShellStyle,
+};
+
+/// The two active fake blobs the strategies reference (`blob=ACTIVE_DISCORD` /
+/// `blob=ACTIVE_GAME` in the general*.bat command lines); the original's
+/// "Replace Active Fakes" swaps their content with another .bin from `bin/`.
+pub const ACTIVE_DISCORD_FAKE: &str = "ACTIVE_DISCORD_UDP.bin";
+pub const ACTIVE_GAME_FAKE: &str = "ACTIVE_GAME_UDP.bin";
+
+/// Markers wrapping the hosts block this app manages. Re-running the update
+/// replaces the block in place; the user's own hosts entries are never touched.
+/// Keep these stable — changing them would orphan an existing managed block and
+/// a second one would be appended.
+pub const HOSTS_BEGIN: &str = "# BEGIN Zapret GUI managed entries";
+pub const HOSTS_END: &str = "# END Zapret GUI managed entries";
 use crate::zapret::settings::{
     GameFilterMode, GameFilterSettings, YoutubeWsMode, game_filter_path, load_youtube_ws_mode,
     save_youtube_ws_mode, youtube_ws_path,
@@ -218,7 +233,6 @@ pub struct AppState {
     pub editing_buffer: TextEdit,
     pub list_dirty: bool,
     // P1: Updates
-    pub update_status: String,
     pub auto_update_enabled: bool,
     // P2: YouTube WS (the original's four modes, persisted in utils\youtube_ws.enabled)
     pub youtube_ws: YoutubeWsMode,
@@ -239,6 +253,16 @@ pub struct AppState {
     pub binary_updater: Option<BinaryUpdater>,
     pub update_check_status: UpdateCheckStatus,
     pub available_updates: Vec<BinaryUpdateInfo>,
+    // Startup auto-check (when auto_update_enabled): launched from the first
+    // frame's poll, results arrive through the channel
+    pub startup_update_started: bool,
+    pub startup_update_rx: Option<std::sync::mpsc::Receiver<StartupUpdateOutcome>>,
+    // Active fake blobs (bin/ACTIVE_DISCORD_UDP.bin, ACTIVE_GAME_UDP.bin) —
+    // the original's "Replace Active Fakes" (service.bat:978-1088): swap their
+    // content with another .bin from bin/, identified by SHA256
+    pub fakes: FakesState,
+    pub discord_fake_picker: PickerState,
+    pub game_fake_picker: PickerState,
     // Program (GUI) self-update status
     pub program_update_status: ProgramUpdateStatus,
     // UI: toasts, theme, confirm state
@@ -283,6 +307,95 @@ pub struct TestRestore {
     pub service: bool,
     /// The app's own strategy process was running — restart it after the tests.
     pub strategy: Option<String>,
+}
+
+/// The active fake blobs and the candidate files they can be replaced with —
+/// the original's "Replace Active Fakes" state (service.bat:978-1088).
+#[derive(Debug, Clone, Default)]
+pub struct FakesState {
+    /// `bin/` .bin candidates, excluding the two active files themselves.
+    pub candidates: Vec<String>,
+    /// The candidate whose SHA256 matches `ACTIVE_DISCORD_UDP.bin` (None when
+    /// the active file matches no candidate — a custom blob).
+    pub discord_current: Option<String>,
+    /// Same for `ACTIVE_GAME_UDP.bin`.
+    pub game_current: Option<String>,
+}
+
+/// The outcome of the startup auto-update check (background thread → poll).
+#[derive(Debug, Clone)]
+pub enum StartupUpdateOutcome {
+    /// The check found these updates (empty when everything is current).
+    Updates(Vec<BinaryUpdateInfo>),
+    Error(String),
+}
+
+/// Which candidate's bytes hash-match each active blob — the original's SHA256
+/// comparison (service.bat:999-1021). Returns `(discord_match, game_match)`;
+/// `None` when the active file matches no candidate (custom or missing blob).
+/// Pure so the matching is unit-testable without touching the filesystem.
+pub fn match_active_fakes(
+    candidates: &[(String, Vec<u8>)],
+    discord_active: Option<&[u8]>,
+    game_active: Option<&[u8]>,
+) -> (Option<String>, Option<String>) {
+    use sha2::{Digest, Sha256};
+    let hash_of = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
+    let find = |active: Option<&[u8]>| -> Option<String> {
+        let hash = active.map(hash_of)?;
+        candidates
+            .iter()
+            .find(|(_, bytes)| hash_of(bytes) == hash)
+            .map(|(name, _)| name.clone())
+    };
+    (find(discord_active), find(game_active))
+}
+
+/// The hosts block this app manages (Telegram web + Discord voice), wrapped in
+/// the [`HOSTS_BEGIN`]/[`HOSTS_END`] markers so re-running the update replaces
+/// it in place instead of clobbering the user's own entries.
+pub fn managed_hosts_block() -> String {
+    let mut s = String::new();
+    s.push_str(HOSTS_BEGIN);
+    s.push('\n');
+    s.push_str("# Telegram web version\n");
+    s.push_str("149.154.167.99\tt.me\n");
+    s.push_str("149.154.167.99\ttelegram.me\n");
+    s.push_str("149.154.167.99\tweb.telegram.org\n");
+    s.push_str("149.154.166.110\tt.me\n");
+    s.push_str("# Discord voice\n");
+    s.push_str("32.64.1.155\tvoice.discord.gg\n");
+    s.push_str(HOSTS_END);
+    s
+}
+
+/// Splice the managed block into `existing` at the [`HOSTS_BEGIN`]/
+/// [`HOSTS_END`] markers, preserving every other line. With no markers present
+/// the block is appended (separated by a blank line), so a first run never
+/// destroys existing entries and later runs stay idempotent. Pure — unit-
+/// testable without touching the real hosts file.
+pub fn merge_managed_block(existing: &str, managed: &str) -> String {
+    if let Some(start) = existing.find(HOSTS_BEGIN) {
+        if let Some(rel_end) = existing[start..].find(HOSTS_END) {
+            let end = start + rel_end + HOSTS_END.len();
+            let mut out = String::with_capacity(existing.len() + managed.len());
+            out.push_str(&existing[..start]);
+            out.push_str(managed);
+            out.push_str(&existing[end..]);
+            return out;
+        }
+    }
+    let mut out = String::with_capacity(existing.len() + managed.len() + 2);
+    out.push_str(existing);
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    out.push_str(managed);
+    out.push('\n');
+    out
 }
 
 impl AppState {
@@ -337,6 +450,7 @@ impl AppState {
         state.youtube_ws = load_youtube_ws_mode(&youtube_ws_path(&root));
         state.reload_strategies();
         state.selected_strategy = state.active_strategy.clone();
+        state.refresh_fakes();
 
         // Initialize UserLists with zapret/lists path
         if let Ok(exe_path) = std::env::current_exe() {
@@ -958,14 +1072,6 @@ impl AppState {
         self.log("Statuses refreshed");
     }
 
-    /// Check for updates on startup if auto-update is enabled
-    pub fn check_updates_on_startup(&mut self) {
-        if self.auto_update_enabled {
-            self.log("Auto-update enabled, checking for updates...");
-            self.check_updates();
-        }
-    }
-
     /// Set loading state
     pub fn set_loading(&mut self, loading: bool, message: impl Into<String>) {
         self.loading = loading;
@@ -1133,34 +1239,6 @@ impl AppState {
         Ok(())
     }
 
-    /// Check if it's time to auto-update (called periodically)
-    /// Returns true if an update check was performed
-    pub fn check_auto_update_timer(&mut self) -> bool {
-        if !self.auto_update_enabled {
-            return false;
-        }
-
-        // Simple timer: check every 60 seconds
-        // In a real app, you'd use a proper timer with SystemTime
-        static LAST_CHECK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        
-        let last_check = LAST_CHECK.load(std::sync::atomic::Ordering::Relaxed);
-        
-        if now.saturating_sub(last_check) >= 60 {
-            LAST_CHECK.store(now, std::sync::atomic::Ordering::Relaxed);
-            self.log("Auto-update timer: checking for updates...");
-            self.check_updates();
-            return true;
-        }
-        
-        false
-    }
-
     /// Get a summary of the current status
     pub fn status_summary(&self) -> String {
         let mut parts: Vec<String> = Vec::new();
@@ -1285,68 +1363,48 @@ impl AppState {
         ));
     }
 
-    /// Update IPSet list from GitHub
-    pub fn update_ipset_list(&mut self) {
-        self.logs.push("Updating IPSet list...".to_string());
-        self.update_status = "Updating IPSet list...".to_string();
+    /// Update IPSet list from the official repository. `Err` carries the user-
+    /// facing reason (the view turns it into a toast).
+    pub fn update_ipset_list(&mut self) -> Result<(), String> {
+        self.log("Updating IPSet list...");
 
         // Download from the official repository
         let url = "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/lists/ipset-all.txt";
 
-        match reqwest::blocking::get(url) {
-            Ok(response) => {
-                match response.text() {
-                    Ok(content) => {
-                        if let Err(e) = self.save_list("ipset-all", &content) {
-                            self.update_status = format!("Failed to save: {}", e);
-                            self.logs.push(self.update_status.clone());
-                            return;
-                        }
-                        self.ipset_all = content;
-                        self.update_status = "IPSet list updated successfully".to_string();
-                        self.logs.push(self.update_status.clone());
-                    }
-                    Err(e) => {
-                        self.update_status = format!("Failed to read response: {}", e);
-                        self.logs.push(self.update_status.clone());
-                    }
-                }
-            }
-            Err(e) => {
-                self.update_status = format!("Failed to download: {}", e);
-                self.logs.push(self.update_status.clone());
-            }
-        }
+        let content = reqwest::blocking::get(url)
+            .map_err(|e| format!("Не удалось скачать IPSet: {}", e))?
+            .text()
+            .map_err(|e| format!("Не удалось прочитать ответ: {}", e))?;
+
+        self.save_list("ipset-all", &content)
+            .map_err(|e| format!("Не удалось сохранить: {}", e))?;
+        self.ipset_all = content;
+        self.log("IPSet list updated successfully");
+        Ok(())
     }
 
-    /// Update hosts file for Telegram web and Discord voice
-    pub fn update_hosts_file(&mut self) {
-        self.logs.push("Updating hosts file...".to_string());
-        self.update_status = "Updating hosts file...".to_string();
-
-        // Hosts entries from the official project
-        let hosts_content = r#"# Zapret GUI managed entries
-# Telegram web version
-149.154.167.99	t.me
-149.154.167.99	telegram.me
-149.154.167.99	web.telegram.org
-149.154.166.110	t.me
-# Discord voice
-32.64.1.155	voice.discord.gg
-"#;
+    /// Write the managed hosts entries (Telegram web + Discord voice) by
+    /// REPLACING ONLY THE MARKER-WRAPPED BLOCK — the user's own hosts entries
+    /// are preserved (the old version overwrote the whole file). `Err` carries
+    /// the user-facing reason (hosts writes need admin rights).
+    pub fn update_hosts_file(&mut self) -> Result<(), String> {
+        self.log("Updating hosts file...");
 
         let hosts_path = r"C:\Windows\System32\drivers\etc\hosts";
 
-        match std::fs::write(hosts_path, hosts_content) {
-            Ok(_) => {
-                self.update_status = "Hosts file updated successfully".to_string();
-                self.logs.push(self.update_status.clone());
-            }
-            Err(e) => {
-                self.update_status = format!("Failed to update hosts (requires admin): {}", e);
-                self.logs.push(self.update_status.clone());
-            }
-        }
+        // Read the current file; a missing file is empty, an unexpected read
+        // error is surfaced rather than risking a clobber.
+        let existing = match std::fs::read_to_string(hosts_path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(format!("Не удалось прочитать hosts: {}", e)),
+        };
+
+        let merged = merge_managed_block(&existing, &managed_hosts_block());
+        std::fs::write(hosts_path, merged)
+            .map_err(|e| format!("Не удалось обновить hosts (нужны права администратора): {}", e))?;
+        self.log("Hosts file updated successfully");
+        Ok(())
     }
 
     // ==================== Program (GUI) self-update & elevation ====================
@@ -1440,35 +1498,6 @@ impl AppState {
         Ok(())
     }
 
-    /// Check for updates of zapret
-    pub fn check_updates(&mut self) {
-        self.logs.push("Checking for updates...".to_string());
-        self.update_status = "Checking for updates...".to_string();
-
-        let url = "https://api.github.com/repos/Flowseal/zapret-discord-youtube/releases/latest";
-
-        match reqwest::blocking::get(url) {
-            Ok(response) => {
-                match response.json::<serde_json::Value>() {
-                    Ok(json) => {
-                        if let Some(tag) = json.get("tag_name").and_then(|v| v.as_str()) {
-                            self.update_status = format!("Latest version: {}", tag);
-                        } else {
-                            self.update_status = "Update check completed".to_string();
-                        }
-                    }
-                    Err(e) => {
-                        self.update_status = format!("Failed to parse response: {}", e);
-                    }
-                }
-            }
-            Err(e) => {
-                self.update_status = format!("Failed to check updates: {}", e);
-            }
-        }
-        self.logs.push(self.update_status.clone());
-    }
-
     // ==================== P2: YouTube WS ====================
 
     /// Set the YouTube WS mode — the original's `:youtube_ws_switch` menu
@@ -1488,37 +1517,135 @@ impl AppState {
         self.reload_strategies();
     }
 
-    /// Replace active fakes with alternatives from bin/
-    pub fn replace_active_fakes(&mut self) {
-        self.logs.push("Replacing active fakes...".to_string());
+    // ==================== Active fakes (original's :replace_active_fakes) ====================
 
-        let bin_path = match std::env::current_exe() {
-            Ok(exe) => exe.parent().map(|p| p.join("bin")),
-            Err(_) => None,
+    /// Scan `bin/` for the active fake blobs and their candidates, matching the
+    /// active files against the candidates by SHA256 (the original's hash
+    /// comparison — service.bat:999-1021). Cheap: the blobs are kilobytes.
+    pub fn refresh_fakes(&mut self) {
+        let bin_dir = zapret_root().join("bin");
+        let mut state = FakesState::default();
+
+        let Ok(entries) = std::fs::read_dir(&bin_dir) else {
+            self.fakes = state;
+            return;
         };
-
-        match bin_path {
-            Some(path) if path.exists() => {
-                match std::fs::read_dir(&path) {
-                    Ok(entries) => {
-                        let fake_files: Vec<String> = entries
-                            .flatten()
-                            .filter_map(|e| e.file_name().to_str().map(|s| s.to_string()))
-                            .filter(|name| name.ends_with(".bin"))
-                            .collect();
-
-                        self.logs.push(format!("Found {} fake files", fake_files.len()));
-                        self.update_status = format!("Found {} fakes", fake_files.len());
-                    }
-                    Err(e) => {
-                        self.logs.push(format!("Failed to read bin directory: {}", e));
-                    }
-                }
+        let mut blobs: Vec<(String, Vec<u8>)> = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.ends_with(".bin")
+                || name == ACTIVE_DISCORD_FAKE
+                || name == ACTIVE_GAME_FAKE
+            {
+                continue; // the active files are targets, not candidates
             }
-            _ => {
-                self.logs.push("bin directory not found".to_string());
+            if let Ok(bytes) = std::fs::read(entry.path()) {
+                blobs.push((name, bytes));
             }
         }
+        let discord = std::fs::read(bin_dir.join(ACTIVE_DISCORD_FAKE)).ok();
+        let game = std::fs::read(bin_dir.join(ACTIVE_GAME_FAKE)).ok();
+        let (discord_match, game_match) =
+            match_active_fakes(&blobs, discord.as_deref(), game.as_deref());
+
+        state.candidates = blobs.iter().map(|(name, _)| name.clone()).collect();
+        state.candidates.sort();
+        state.discord_current = discord_match;
+        state.game_current = game_match;
+        self.fakes = state;
+    }
+
+    /// Replace an active fake blob's content with another .bin from `bin/` —
+    /// the original's `del active + copy source → active` (service.bat:1075-1076).
+    /// Strategies reference the active blobs (`blob=ACTIVE_DISCORD` /
+    /// `blob=ACTIVE_GAME`), so the new pattern takes effect on the next strategy
+    /// start or service reinstall.
+    pub fn replace_active_fake(&mut self, discord: bool, source: &str) -> Result<(), String> {
+        let active = if discord { ACTIVE_DISCORD_FAKE } else { ACTIVE_GAME_FAKE };
+        let bin_dir = zapret_root().join("bin");
+        let src = bin_dir.join(source);
+        let dst = bin_dir.join(active);
+        if !src.is_file() {
+            return Err(format!("Файл не найден: {}", source));
+        }
+        std::fs::copy(&src, &dst)
+            .map_err(|e| format!("Не удалось заменить {}: {}", active, e))?;
+        let label = if discord { "Discord UDP" } else { "GameFilter UDP" };
+        let msg = format!("Активный фейк {} заменён на {}", label, source);
+        self.log(msg.clone());
+        self.refresh_fakes();
+        Ok(())
+    }
+
+    // ==================== Startup auto-update check ====================
+
+    /// Launch the background update check once, when auto-update is enabled —
+    /// called from the first frame's poll (the state constructor runs in tests
+    /// too, and those must never touch the network).
+    pub fn tick_auto_update(&mut self) {
+        if self.startup_update_started || !self.auto_update_enabled {
+            return;
+        }
+        self.startup_update_started = true;
+        self.update_check_status = UpdateCheckStatus::Checking;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let updater = BinaryUpdater::new(zapret_root());
+            let outcome = match updater.check_for_updates() {
+                Ok(updates) => StartupUpdateOutcome::Updates(updates),
+                Err(e) => StartupUpdateOutcome::Error(e),
+            };
+            let _ = tx.send(outcome);
+        });
+        self.startup_update_rx = Some(rx);
+        self.log("Автообновление: проверяю обновления бинарников...");
+    }
+
+    /// Drain the startup check's result (from the frame poll): settle the
+    /// update status, log it, and toast when an update is waiting. Returns
+    /// true when the view must redraw.
+    pub fn drain_startup_update(&mut self, tx: &mut Tx) -> bool {
+        let Some(rx) = self.startup_update_rx.take() else {
+            return false;
+        };
+        let outcome = match rx.try_recv() {
+            Ok(outcome) => outcome,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                self.startup_update_rx = Some(rx);
+                return false;
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                StartupUpdateOutcome::Error("поток проверки завершился без результата".to_string())
+            }
+        };
+        match outcome {
+            StartupUpdateOutcome::Updates(updates) => {
+                if updates.is_empty() {
+                    self.update_check_status = UpdateCheckStatus::UpToDate;
+                    self.available_updates.clear();
+                    self.log("Автообновление: бинарники актуальны");
+                } else {
+                    self.update_check_status = UpdateCheckStatus::UpdateAvailable(updates.clone());
+                    self.available_updates = updates.clone();
+                    let line = format!(
+                        "Автообновление: доступно обновлений: {}",
+                        updates.len()
+                    );
+                    self.log(line);
+                    self.toasts.push(
+                        Toast::new("Доступно обновление бинарников")
+                            .description("Настройки → Обновления бинарников")
+                            .tone(anomaly_rune_ui::Tone::Accent),
+                        tx,
+                    );
+                }
+            }
+            StartupUpdateOutcome::Error(e) => {
+                self.update_check_status = UpdateCheckStatus::Error(e.clone());
+                self.log(format!("Автообновление: ошибка проверки: {}", e));
+            }
+        }
+        true
     }
 
     // ==================== Strategy test suite ====================

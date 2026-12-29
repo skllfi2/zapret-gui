@@ -226,4 +226,62 @@ HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion
         std::fs::write(dir.path().join("version.txt"), "  \n").unwrap();
         assert_eq!(zapret_binary_version_from(dir.path()), None);
     }
+
+    #[test]
+    fn test_match_active_fakes() {
+        use zapret_gui::app::match_active_fakes;
+
+        let candidates = vec![
+            ("a.bin".to_string(), b"alpha".to_vec()),
+            ("b.bin".to_string(), b"beta".to_vec()),
+            ("c.bin".to_string(), b"gamma".to_vec()),
+        ];
+        // Discord active matches b.bin; game active matches no candidate.
+        let (d, g) = match_active_fakes(&candidates, Some(b"beta"), Some(b"unknown"));
+        assert_eq!(d, Some("b.bin".to_string()));
+        assert_eq!(g, None);
+        // Both active files missing → (None, None).
+        let (d, g) = match_active_fakes(&candidates, None, None);
+        assert_eq!(d, None);
+        assert_eq!(g, None);
+        // Each active file matches its own candidate.
+        let (d, g) = match_active_fakes(&candidates, Some(b"alpha"), Some(b"gamma"));
+        assert_eq!(d, Some("a.bin".to_string()));
+        assert_eq!(g, Some("c.bin".to_string()));
+        // No candidates → no matches even with active content present.
+        let (d, g) = match_active_fakes(&[], Some(b"alpha"), Some(b"beta"));
+        assert_eq!(d, None);
+        assert_eq!(g, None);
+    }
+
+    #[test]
+    fn test_merge_managed_block() {
+        use zapret_gui::app::{merge_managed_block, HOSTS_BEGIN, HOSTS_END};
+
+        let managed = format!("{HOSTS_BEGIN}\nentry-one\nentry-two\n{HOSTS_END}");
+
+        // No markers yet → the block is appended, existing lines preserved.
+        let out = merge_managed_block("my-line\nother\n", &managed);
+        assert!(out.starts_with("my-line\nother\n"));
+        assert!(out.ends_with(&format!("{}\n", managed)));
+        assert!(out.contains("my-line"));
+
+        // An existing managed block is replaced in place; neighbours survive.
+        let existing = format!("head\n{HOSTS_BEGIN}\nstale-1\nstale-2\n{HOSTS_END}\ntail\n");
+        let out = merge_managed_block(&existing, &managed);
+        assert_eq!(out, format!("head\n{HOSTS_BEGIN}\nentry-one\nentry-two\n{HOSTS_END}\ntail\n"));
+
+        // Re-merging the same block is idempotent (no duplication).
+        let once = merge_managed_block(&existing, &managed);
+        let twice = merge_managed_block(&once, &managed);
+        assert_eq!(once, twice);
+
+        // Empty existing → just the block (plus its trailing newline).
+        assert_eq!(merge_managed_block("", &managed), format!("{}\n", managed));
+
+        // Existing content without a trailing newline still merges cleanly.
+        let out = merge_managed_block("no-newline", &managed);
+        assert!(out.starts_with("no-newline\n"));
+        assert!(out.ends_with(&format!("{}\n", managed)));
+    }
 }

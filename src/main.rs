@@ -55,7 +55,8 @@ fn main() {
     }
 
     // Per-frame poll: expire toasts + tick confirm-button state + drain the
-    // strategy-test worker's progress events (non-blocking)
+    // strategy-test worker's progress events + the startup auto-update check
+    // (launch once, then drain its result) — all non-blocking
     fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         let mut changed = false;
         if s.toasts.tick(now, tx) {
@@ -65,6 +66,10 @@ fn main() {
             changed = true;
         }
         if s.drain_test_events() {
+            changed = true;
+        }
+        s.tick_auto_update();
+        if s.drain_startup_update(tx) {
             changed = true;
         }
         changed
@@ -149,10 +154,15 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     // and so do the admin rights (shield mark / UAC button, trailing slot).
     let band = views::build_titlebar_band(p, cx.chrome_insets(), s.sidebar.open, s.is_admin);
 
+    // The overlay layer is created first: the Settings shell pushes its
+    // pickers' floating listboxes into it (the fakes section's Pickers), and
+    // the modal/palette/toasts mount alongside it below.
+    let mut layer: Vec<El> = Vec::new();
+
     // Settings shell under the band: the slot grows into the remaining height and
     // carries the mask over the shell's own floating sidebar toggle — that control
     // moved to the titlebar, and the pinned anomaly-rune-ui can't suppress it via API.
-    let shell = views::build_settings_shell(s, p, t);
+    let shell = views::build_settings_shell(s, p, t, &mut layer);
     let shell_slot = col().key("shell-slot").w_full().grow(1.0).min_h(0.0)
         .child(shell)
         .child(views::build_sidebar_toggle_mask(s, p));
@@ -160,7 +170,6 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let window = col().key("window-root").w_full().h_full().child(band).child(shell_slot);
 
     // Mount overlay layer (modal + palette + toasts) above the window
-    let mut layer: Vec<El> = Vec::new();
     views::mount_update_modal(s, p, &mut layer);
     views::mount_command_palette(s, p, &mut layer);
     ToastOverlay::new(&s.toasts, |s: &mut AppState| &mut s.toasts)

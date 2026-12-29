@@ -13,7 +13,7 @@ use anomaly_rune_ui::{
     Paint, SettingsSection, SettingsRow, StatusPill, Tone, Toast, ConfirmButton, Callout,
     ModalPanel, ModalSheet, ModalWidth, ScrimBounds, AboutPane,
     Channel, CommandPalette, PaletteItem, NavItem, SettingsShell, Segmented,
-    Button, ButtonTone, ButtonSize, SIDEBAR_SPRING, SurfaceLevel,
+    Button, ButtonTone, ButtonSize, Picker, PickerOption, SIDEBAR_SPRING, SurfaceLevel,
 };
 use rune_kit::{Switch, WindowTitlebar};
 use rune_theme_opencode::icons;
@@ -335,6 +335,10 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
         .child(search)
         .child(picker)
         .children(selected_details)
+        // The test panel sits between the selection and the run buttons — the
+        // "выбрал → протестировал → запустил" flow lives on one page (the UI
+        // audit moved it out of Settings).
+        .child(build_strategy_tests_panel(s, p, t))
         .child(
             row()
                 .gap(12.0)
@@ -344,7 +348,7 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
         )
 }
 /// Build the settings section view (OpenCode Desktop style: Switch toggles + Button actions)
-pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
+pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer: &mut Vec<El>) -> El {
     // Helper for action buttons with tone
     let action_btn = |key: &str, label: &str, tone: ButtonTone, on_press: fn(&mut AppState)| -> El {
         Button::new(label)
@@ -493,45 +497,37 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
                 .build(p),
         );
 
-    let auto_update_switch = Switch::new(s.auto_update_enabled)
-        .web()
-        .key("toggle-auto-update")
-        .label("Автообновление")
-        .description("Автоматически проверять обновления при запуске")
-        .on_toggle_tx(|s: &mut AppState, tx: &mut Tx| {
-            s.toggle_auto_update();
-            tx.instant();
-        })
-        .build(p.k);
-
     // List editing actions
     let edit_general_btn = action_btn("edit-general", "Редактировать general", ButtonTone::Neutral, |s: &mut AppState| s.begin_edit(EditingList::General));
     let edit_exclude_btn = action_btn("edit-exclude", "Редактировать exclude", ButtonTone::Neutral, |s: &mut AppState| s.begin_edit(EditingList::Exclude));
     let edit_ipset_btn = action_btn("edit-ipset", "Редактировать ipset", ButtonTone::Neutral, |s: &mut AppState| s.begin_edit(EditingList::Ipset));
     let reload_lists_btn = action_btn("reload-lists", "Перечитать списки", ButtonTone::Primary, |s: &mut AppState| s.reload_lists());
 
-    // Update actions (the simple check-updates button is gone — the binary
-    // updates section on this same page carries the full check + install flow)
-    let update_ipset_btn = action_btn("update-ipset", "Обновить IPSet", ButtonTone::Neutral, |s: &mut AppState| s.update_ipset_list());
-    let update_hosts_btn = action_btn("update-hosts", "Обновить hosts", ButtonTone::Neutral, |s: &mut AppState| s.update_hosts_file());
-
-    // P2 actions (YouTube WS moved to the filters section as a mode picker;
-    // the tests moved to the «Проверка стратегий» section below)
-    let replace_fakes_btn = action_btn("replace-fakes", "Заменить фейки", ButtonTone::Neutral, |s: &mut AppState| s.replace_active_fakes());
-
-    // Update status display
-    let update_status_display = if s.update_status.is_empty() {
-        el().key("update-status-empty")
-    } else {
-        col()
-            .key("update-status")
-            .w_full()
-            .fill(t.bg)
-            .radius(6.0)
-            .px(12.0)
-            .py(8.0)
-            .child(text(&s.update_status).font(type_::BODY).color(t.text).wrap())
-    };
+    // List refresh actions — toasts carry the outcome (the legacy generic
+    // status line is gone; these used to write to it silently)
+    let update_ipset_btn = Button::new("Обновить IPSet")
+        .tone(ButtonTone::Neutral)
+        .key("update-ipset")
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+            match s.update_ipset_list() {
+                Ok(()) => { s.toasts.push(Toast::success("IPSet обновлён"), tx); }
+                Err(e) => { s.toasts.push(Toast::danger("Ошибка обновления IPSet").description(e), tx); }
+            }
+            tx.instant();
+        })
+        .build(p);
+    let update_hosts_btn = Button::new("Обновить hosts")
+        .tone(ButtonTone::Neutral)
+        .key("update-hosts")
+        .help("Записывает управляемые записи hosts (Telegram web, Discord voice); нужны права администратора")
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+            match s.update_hosts_file() {
+                Ok(()) => { s.toasts.push(Toast::success("hosts обновлён"), tx); }
+                Err(e) => { s.toasts.push(Toast::danger("Ошибка обновления hosts").description(e), tx); }
+            }
+            tx.instant();
+        })
+        .build(p);
 
     // List editing area (shown when editing)
     let editing_area = if s.editing_list != EditingList::None {
@@ -693,9 +689,14 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
                 .build(p),
         );
 
-    // The strategy test panel (native port of the original's interactive
-    // utils/test zapret.ps1): pickers, run state, live output, report.
-    let tests_panel = build_strategy_tests_panel(s, p, t);
+    // Lists: the editing cluster gets its own section header — every other
+    // block on this page has one; the cluster used to float headerless.
+    let lists_section = SettingsSection::new("lists", "Списки")
+        .row(
+            SettingsRow::new("lists-info", "Редактирование списков")
+                .description("list-general.txt, list-exclude.txt, ipset-all.txt — редактируются в приложении и сохраняются в lists/ рядом с приложением")
+                .build(p),
+        );
 
     col()
         .gap(16.0)
@@ -704,6 +705,8 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
         .child(program_section.build(p))
         .child(filters_section.build(p))
         .child(build_binary_updates_section(s, p, t))
+        .child(build_active_fakes_section(s, p, layer))
+        .child(lists_section.build(p))
         .child(
             row()
                 .gap(12.0)
@@ -720,10 +723,6 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
                 .child(update_ipset_btn)
                 .child(update_hosts_btn)
         )
-        .child(auto_update_switch)
-        .child(update_status_display)
-        .child(replace_fakes_btn)
-        .child(tests_panel)
         .child(logs_section.build(p))
         .child(
             row()
@@ -732,6 +731,90 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
                 .child(copy_logs_btn)
         )
         .child(logs_display)
+}
+
+/// The active fake blobs section — the original's "Replace Active Fakes"
+/// (service.bat:978-1088). Each row shows which candidate .bin currently backs
+/// the active blob (SHA256 match) and offers a picker that swaps it: the new
+/// pattern takes effect on the next strategy start or service reinstall. Lives
+/// next to the binary updates — both maintain `bin/`.
+fn build_active_fakes_section(s: &AppState, p: Paint, layer: &mut Vec<El>) -> El {
+    let options: Vec<PickerOption> = s
+        .fakes
+        .candidates
+        .iter()
+        .map(|name| PickerOption::new(name.clone(), name.clone()))
+        .collect();
+
+    let fake_row = |key: &'static str, title: &'static str, discord: bool, current: Option<&str>, picker_state: &anomaly_rune_ui::PickerState, p: Paint, layer: &mut Vec<El>| -> El {
+        let description = match current {
+            Some(name) => format!("Текущий: {} — выберите другой файл, чтобы заменить", name),
+            None => "Текущее содержимое не совпадает ни с одним .bin (своё или отсутствует)".to_string(),
+        };
+        let picker = Picker::new(
+            format!("{}-fake-picker", key),
+            &options,
+            current,
+            picker_state,
+            move |s: &mut AppState| if discord { &mut s.discord_fake_picker } else { &mut s.game_fake_picker },
+        )
+        .style(anomaly_rune_ui::PickerStyle::Inline)
+        .label(title)
+        .placeholder(if options.is_empty() { "Нет .bin в bin/" } else { "Заменить на..." })
+        .on_choose(move |s: &mut AppState, id: &str, tx: &mut Tx| {
+            match s.replace_active_fake(discord, id) {
+                Ok(()) => {
+                    s.toasts.push(
+                        Toast::success(format!("Активный фейк {} заменён на {}", title, id)),
+                        tx,
+                    );
+                }
+                Err(e) => {
+                    s.toasts.push(Toast::danger("Ошибка замены фейка").description(e), tx);
+                }
+            }
+        })
+        .build(p, layer);
+        SettingsRow::new(key, title)
+            .description(description)
+            .control(picker)
+            .build(p)
+    };
+
+    let refresh_btn = Button::new("Обновить список")
+        .tone(ButtonTone::Ghost)
+        .size(ButtonSize::Small)
+        .key("refresh-fakes")
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+            s.refresh_fakes();
+            tx.instant();
+        })
+        .build(p);
+
+    let fakes_section = SettingsSection::new("active-fakes", "Активные фейки")
+        .row(fake_row(
+            "discord-fake",
+            "Discord UDP",
+            true,
+            s.fakes.discord_current.as_deref(),
+            &s.discord_fake_picker,
+            p,
+            layer,
+        ))
+        .row(fake_row(
+            "game-fake",
+            "GameFilter UDP",
+            false,
+            s.fakes.game_current.as_deref(),
+            &s.game_fake_picker,
+            p,
+            layer,
+        ));
+
+    col()
+        .gap(16.0)
+        .child(fakes_section.build(p))
+        .child(refresh_btn)
 }
 
 /// The strategy test panel: test-kind and scope pickers, the run's status
@@ -979,10 +1062,29 @@ fn build_binary_updates_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
         },
     };
 
+    // The startup auto-check switch lives with the updates it controls (it
+    // used to sit orphaned in the lists cluster).
+    let auto_update_switch = Switch::new(s.auto_update_enabled)
+        .web()
+        .key("toggle-auto-update")
+        .label("Автообновление")
+        .description("Проверять обновления бинарников при запуске приложения")
+        .on_toggle_tx(|s: &mut AppState, tx: &mut Tx| {
+            s.toggle_auto_update();
+            tx.instant();
+        })
+        .build(p.k);
+
     let updates_section = SettingsSection::new("binary-updates", "Обновления бинарников")
         .row(
             SettingsRow::new("update-status", "Статус")
                 .description(status_text)
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("auto-update", "Автообновление")
+                .description("Фоновая проверка при запуске; результат — в статусе и журнале")
+                .control(auto_update_switch)
                 .build(p),
         );
 
@@ -1413,12 +1515,13 @@ pub fn build_sidebar_toggle_mask(s: &AppState, p: Paint) -> El {
 /// Build the full settings shell (sidebar + pane header + body) replacing the
 /// hand-rolled titlebar/sidebar/content layout. Uses anomaly-rune-ui SettingsShell
 /// with a resizable/collapsible sidebar and proper nav icons.
-pub fn build_settings_shell(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
-    // Body = active section content (the event journal lives inside Settings)
+pub fn build_settings_shell(s: &AppState, p: Paint, t: rune::tok::Theme, layer: &mut Vec<El>) -> El {
+    // Body = active section content (the event journal lives inside Settings).
+    // The overlay layer rides along for the Settings pickers' floating listboxes.
     let body = match s.active_section {
         Section::Service => build_service_section(s, p, t),
         Section::Strategies => build_strategies_section(s, p, t),
-        Section::Settings => build_settings_section(s, p, t),
+        Section::Settings => build_settings_section(s, p, t, layer),
         Section::Diagnostics => build_diagnostics_section(s, p, t),
         Section::About => build_about_section(s, p),
     };
