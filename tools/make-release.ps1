@@ -41,8 +41,10 @@ if (-not (Test-Path $exe)) { Write-Host "error: $exe not found after build"; exi
 Write-Host "==> rune bundle (win-setup)"
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "tools\make-setup.ps1") -NoBuild
 if ($LASTEXITCODE -ne 0) { Write-Host "error: make-setup.ps1 failed"; exit $LASTEXITCODE }
-$setup = Get-ChildItem (Join-Path $root "target\release\bundle") -Filter "*setup*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-if (-not $setup) { Write-Host "error: setup.exe not found in target\release\bundle"; exit 1 }
+# `rune bundle` writes to the workspace-level target\bundle (profile-independent),
+# not target\<profile>\bundle.
+$setup = Get-ChildItem (Join-Path $root "target\bundle") -Filter "*setup*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $setup) { Write-Host "error: setup.exe not found in target\bundle"; exit 1 }
 
 Write-Host ("==> assets: {0} ({1:N1} MB), {2} ({3:N1} MB)" -f $exe.Name, ($exe.Length/1MB), $setup.Name, ($setup.Length/1MB))
 

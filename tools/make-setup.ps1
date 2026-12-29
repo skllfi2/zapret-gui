@@ -63,7 +63,9 @@ Write-Host "Running: rune $($bundleArgs -join ' ')"
 rune @bundleArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$setup = Get-ChildItem (Join-Path $staged "bundle") -Filter "setup*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+# `rune bundle` writes to the workspace-level target\bundle (profile-independent),
+# and the asset is named <stem>-windows-<arch>-setup.exe.
+$setup = Get-ChildItem (Join-Path $root "target\bundle") -Filter "*setup*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($setup) {
     $sizeMb = [math]::Round($setup.Length / 1MB, 1)
     Write-Host ""
