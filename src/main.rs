@@ -29,6 +29,18 @@ fn main() {
     // return immediately (see src/install.rs).
     zapret_gui::install::run_cli_if_asked();
 
+    // Single-instance guard: a second launch focuses the running window and
+    // exits instead of competing for the machine-wide zapret service (install /
+    // stop / start, binary swaps, strategy tests that stop/start winws2). Placed
+    // AFTER run_cli_if_asked — which exits internally for every installer /
+    // uninstaller CLI action — so the self-update handoff (`--install-windows`)
+    // is never blocked by the guard, even while the copy it replaces still holds
+    // the mutex.
+    if !zapret_gui::single_instance::acquire() {
+        zapret_gui::single_instance::focus_existing();
+        return;
+    }
+
     // Establish DPI awareness BEFORE winit/tao query the monitor scale. tao's
     // EventLoop::new asks for PER_MONITOR_AWARE_V2, but its monitor scale query
     // (GetDpiForMonitor via shcore) is incompatible with V2 contexts: it fails and
