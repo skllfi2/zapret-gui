@@ -451,10 +451,43 @@ pub enum ProgramUpdateStatus {
     Error(String),
 }
 
+/// Strip a leading `v`/`V` and surrounding whitespace from a release tag or
+/// version string, so the `v0.1.1` tag form and the bare `0.1.1` cargo version
+/// compare equal. GitHub releases are commonly tagged `vX.Y.Z` while
+/// `CARGO_PKG_VERSION` carries no prefix.
+fn normalize_version(v: &str) -> String {
+    v.trim().trim_start_matches(['v', 'V']).to_string()
+}
+
+/// Whether dotted version string `a` is strictly newer than `b`, comparing
+/// segment by segment with numeric ordering where both parse as integers
+/// (`0.1.10` > `0.1.2`), string ordering otherwise, and short versions padded
+/// with `0` (`1.2` == `1.2.0`). A leading `v` is ignored on both sides.
+fn version_newer(a: &str, b: &str) -> bool {
+    let na = normalize_version(a);
+    let nb = normalize_version(b);
+    let mut as_: Vec<&str> = na.split('.').collect();
+    let mut bs: Vec<&str> = nb.split('.').collect();
+    let n = as_.len().max(bs.len());
+    as_.resize(n, "0");
+    bs.resize(n, "0");
+    for (x, y) in as_.iter().zip(bs.iter()) {
+        let ord = match (x.parse::<u64>().ok(), y.parse::<u64>().ok()) {
+            (Some(p), Some(q)) => p.cmp(&q),
+            _ => x.cmp(y),
+        };
+        if ord != std::cmp::Ordering::Equal {
+            return ord == std::cmp::Ordering::Greater;
+        }
+    }
+    false
+}
+
 /// Classify a GitHub `releases/latest` response into a [`ProgramUpdateStatus`].
 /// Pure (status code + parsed JSON + the running version) so the whole verdict
-/// logic — 404 → no releases, same tag → up to date, newer tag with a
-/// `zapret-gui.exe` asset → available — is unit-testable without a network.
+/// logic — 404 → no releases, equal/older tag → up to date, strictly newer tag
+/// with a `zapret-gui.exe` or `*setup*.exe` asset → available — is unit-testable
+/// without a network.
 pub fn classify_program_release(
     status: u16,
     release: &serde_json::Value,
@@ -466,11 +499,15 @@ pub fn classify_program_release(
     if !(200..300).contains(&status) {
         return Err(format!("GitHub API returned status: {}", status));
     }
-    let version = release["tag_name"]
-        .as_str()
-        .ok_or("Missing tag_name in release")?
-        .to_string();
-    if version == current_version {
+    // Normalize the tag (strip a leading `v`) so `v0.1.1` and `0.1.1` match, and
+    // only treat a *strictly newer* version as an update — an equal or older tag
+    // (e.g. the running version re-tagged, or a rollback) leaves the program be.
+    let version = normalize_version(
+        release["tag_name"]
+            .as_str()
+            .ok_or("Missing tag_name in release")?,
+    );
+    if !version_newer(&version, current_version) {
         return Ok(ProgramUpdateStatus::UpToDate);
     }
     let assets = release["assets"]

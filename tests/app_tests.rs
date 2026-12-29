@@ -160,6 +160,31 @@ mod tests {
             Ok(ProgramUpdateStatus::UpToDate)
         ));
 
+        // The `v`-prefixed form of the *same* version is still UpToDate (the tag
+        // prefix is normalized away, so `v0.1.0` == `0.1.0`).
+        let same_v = serde_json::json!({"tag_name": "v0.1.0", "assets": []});
+        assert!(matches!(
+            classify_program_release(200, &same_v, "0.1.0"),
+            Ok(ProgramUpdateStatus::UpToDate)
+        ));
+
+        // An *older* tag is not an update (no accidental downgrade) → UpToDate,
+        // even though the strings differ.
+        let older = serde_json::json!({"tag_name": "v0.0.9", "assets": [{"name": "zapret-gui.exe"}]});
+        assert!(matches!(
+            classify_program_release(200, &older, "0.1.0"),
+            Ok(ProgramUpdateStatus::UpToDate)
+        ));
+
+        // Numeric segment ordering: 0.1.10 is newer than 0.1.2 (not lexicographic).
+        let ten = serde_json::json!({"tag_name": "v0.1.10", "assets": [{"name": "zapret-gui.exe", "browser_download_url": "https://example/e", "digest": "sha256:x", "size": 1}]});
+        match classify_program_release(200, &ten, "0.1.2") {
+            Ok(ProgramUpdateStatus::Available(info)) => {
+                assert_eq!(info.version, "0.1.10"); // normalized, no `v`
+            }
+            other => panic!("expected Available for 0.1.10 > 0.1.2, got {:?}", other),
+        }
+
         // Newer tag with BOTH assets → Available, each extracted (digests
         // stripped of `sha256:`); the setup asset matches by "*setup*.exe".
         let both = serde_json::json!({
