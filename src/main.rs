@@ -69,7 +69,10 @@ fn main() {
             changed = true;
         }
         s.tick_auto_update();
-        if s.drain_startup_update(tx) {
+        if s.drain_binary_update(tx) {
+            changed = true;
+        }
+        if s.drain_program_update(tx) {
             changed = true;
         }
         changed

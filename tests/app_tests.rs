@@ -160,32 +160,62 @@ mod tests {
             Ok(ProgramUpdateStatus::UpToDate)
         ));
 
-        // Newer tag with the exe asset → Available (digest stripped of sha256:).
-        let newer = serde_json::json!({
+        // Newer tag with BOTH assets → Available, each extracted (digests
+        // stripped of `sha256:`); the setup asset matches by "*setup*.exe".
+        let both = serde_json::json!({
             "tag_name": "0.2.0",
-            "assets": [{
-                "name": "zapret-gui.exe",
-                "browser_download_url": "https://example/zapret-gui.exe",
-                "digest": "sha256:abc123",
-                "size": 12345
-            }]
+            "assets": [
+                {"name": "zapret-gui.exe", "browser_download_url": "https://example/exe",
+                 "digest": "sha256:abc123", "size": 12345},
+                {"name": "zapret-gui-windows-x86_64-setup.exe", "browser_download_url": "https://example/setup",
+                 "digest": "sha256:def456", "size": 999}
+            ]
         });
-        match classify_program_release(200, &newer, "0.1.0") {
+        match classify_program_release(200, &both, "0.1.0") {
             Ok(ProgramUpdateStatus::Available(info)) => {
                 assert_eq!(info.version, "0.2.0");
                 assert_eq!(info.current_version, "0.1.0");
-                assert_eq!(info.checksum, "abc123");
-                assert_eq!(info.size_bytes, 12345);
+                assert_eq!(info.exe_url.as_deref(), Some("https://example/exe"));
+                assert_eq!(info.exe_checksum.as_deref(), Some("abc123"));
+                assert_eq!(info.exe_size, 12345);
+                assert_eq!(info.setup_url.as_deref(), Some("https://example/setup"));
+                assert_eq!(info.setup_checksum.as_deref(), Some("def456"));
             }
             other => panic!("expected Available, got {:?}", other),
         }
 
-        // A release without the exe asset → Err (can't self-update from it).
-        let no_asset = serde_json::json!({"tag_name": "0.2.0", "assets": [{"name": "setup.exe"}]});
+        // Setup-only release → Available for the owned-install path (exe None).
+        let setup_only = serde_json::json!({
+            "tag_name": "0.2.0",
+            "assets": [{"name": "zapret-gui-windows-x86_64-setup.exe",
+                        "browser_download_url": "https://example/setup", "digest": "sha256:s1", "size": 5}]
+        });
+        match classify_program_release(200, &setup_only, "0.1.0") {
+            Ok(ProgramUpdateStatus::Available(info)) => {
+                assert!(info.exe_url.is_none());
+                assert!(info.setup_url.is_some());
+            }
+            other => panic!("expected Available (setup-only), got {:?}", other),
+        }
+
+        // A release with neither asset → Err (nothing to self-update from).
+        let no_asset = serde_json::json!({"tag_name": "0.2.0", "assets": [{"name": "readme.txt"}]});
         assert!(classify_program_release(200, &no_asset, "0.1.0").is_err());
 
         // A non-2xx, non-404 status → Err.
         assert!(classify_program_release(500, &serde_json::json!({}), "0.1.0").is_err());
+    }
+
+    #[test]
+    fn test_has_install_receipt() {
+        use zapret_gui::updater::has_install_receipt;
+
+        let dir = tempfile::tempdir().unwrap();
+        // No receipt → a build-tree copy (rename-swap path).
+        assert!(!has_install_receipt(dir.path()));
+        // The rune-update receipt beside the exe → an owned install.
+        std::fs::write(dir.path().join("install.json"), "{}").unwrap();
+        assert!(has_install_receipt(dir.path()));
     }
 
     #[test]

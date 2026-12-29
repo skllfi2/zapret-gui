@@ -439,6 +439,7 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
 
     let program_update_desc = match &s.program_update_status {
         ProgramUpdateStatus::Idle => format!("Текущая версия: v{}", env!("CARGO_PKG_VERSION")),
+        ProgramUpdateStatus::Checking => "Проверяю обновления на GitHub…".to_string(),
         ProgramUpdateStatus::NotConfigured => {
             "Репозиторий обновлений не настроен — укажите PROGRAM_RELEASES_LATEST в updater.rs".to_string()
         }
@@ -448,12 +449,19 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
         ProgramUpdateStatus::UpToDate => {
             format!("Установлена последняя версия v{}", env!("CARGO_PKG_VERSION"))
         }
-        ProgramUpdateStatus::Available(info) => format!(
-            "Доступна версия {} (сейчас v{}, {:.1} МБ)",
-            info.version,
-            info.current_version,
-            info.size_bytes as f64 / 1_048_576.0
-        ),
+        ProgramUpdateStatus::Available(info) => {
+            // The bare-exe size when the release carries one; a setup-only
+            // release has exe_size 0 and simply omits the figure.
+            let size = if info.exe_size > 0 {
+                format!(", {:.1} МБ", info.exe_size as f64 / 1_048_576.0)
+            } else {
+                String::new()
+            };
+            format!(
+                "Доступна версия {} (сейчас v{}{})",
+                info.version, info.current_version, size
+            )
+        }
         ProgramUpdateStatus::Error(e) => format!("Ошибка: {}", e),
     };
     let program_update_control = if matches!(s.program_update_status, ProgramUpdateStatus::Available(_)) {
@@ -478,6 +486,7 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
             .tone(ButtonTone::Neutral)
             .size(ButtonSize::Small)
             .key("check-program-update")
+            .disabled(matches!(s.program_update_status, ProgramUpdateStatus::Checking))
             .help("Проверить обновления приложения на GitHub")
             .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
                 s.check_program_update();

@@ -48,6 +48,25 @@ powershell -ExecutionPolicy Bypass -File tools\make-setup.ps1 -Debug   # debug-�
 
 Готовый файл — `target\release\bundle\zapret-gui-windows-x86_64-setup.exe`.
 
+### Релиз
+
+`tools\make-release.ps1` собирает GitHub-релиз сразу с **двумя** ассетами для self-update:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\make-release.ps1              # тег v<версия из Cargo.toml>
+powershell -ExecutionPolicy Bypass -File tools\make-release.ps1 -Tag v0.2.0  # явный тег
+```
+
+Публикуются `zapret-gui.exe` (голый бинарник) и `zapret-gui-windows-x86_64-setup.exe`
+(установщик). Нужны `cargo`, CLI [`rune`](https://github.com/anomalyco/rune) и авторизованный `gh`.
+
+**Self-update GUI** — «Настройки → Программа → Проверить» опрашивает релизы `skllfi2/zapret-gui`
+(неблокирующе, с таймаутом 15 с; пока релизов нет — честный ответ «релизов пока нет»). Способ
+обновления зависит от типа копии: **установленная** (рядом с exe есть receipt `install.json`)
+передаётся установщику (`--install-windows` — он закрывает старую копию, подменяет корень и
+перезапускает); **копия из дерева сборки** — подмена exe на лету (rename-swap) и перезапуск.
+Оба пути с верификацией SHA256 по digest из GitHub.
+
 ### Из исходников
 
 1. **Положите бинарники zapret в каталог `zapret/`** — они не коммитятся в git. Скачайте релиз

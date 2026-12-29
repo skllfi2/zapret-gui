@@ -253,10 +253,12 @@ pub struct AppState {
     pub binary_updater: Option<BinaryUpdater>,
     pub update_check_status: UpdateCheckStatus,
     pub available_updates: Vec<BinaryUpdateInfo>,
-    // Startup auto-check (when auto_update_enabled): launched from the first
-    // frame's poll, results arrive through the channel
+    // Update checks run on background threads (never block the UI); results
+    // arrive through these channels and settle on the frame poll's drain.
+    // `startup_update_started` gates the auto-check firing once at launch.
     pub startup_update_started: bool,
-    pub startup_update_rx: Option<std::sync::mpsc::Receiver<StartupUpdateOutcome>>,
+    pub binary_update_rx: Option<std::sync::mpsc::Receiver<Result<Vec<BinaryUpdateInfo>, String>>>,
+    pub program_update_rx: Option<std::sync::mpsc::Receiver<Result<ProgramUpdateStatus, String>>>,
     // Active fake blobs (bin/ACTIVE_DISCORD_UDP.bin, ACTIVE_GAME_UDP.bin) —
     // the original's "Replace Active Fakes" (service.bat:978-1088): swap their
     // content with another .bin from bin/, identified by SHA256
@@ -320,14 +322,6 @@ pub struct FakesState {
     pub discord_current: Option<String>,
     /// Same for `ACTIVE_GAME_UDP.bin`.
     pub game_current: Option<String>,
-}
-
-/// The outcome of the startup auto-update check (background thread → poll).
-#[derive(Debug, Clone)]
-pub enum StartupUpdateOutcome {
-    /// The check found these updates (empty when everything is current).
-    Updates(Vec<BinaryUpdateInfo>),
-    Error(String),
 }
 
 /// Which candidate's bytes hash-match each active blob — the original's SHA256
@@ -1110,43 +1104,11 @@ impl AppState {
         }
     }
 
-    /// Check for binary updates
+    /// Check for binary updates. Runs on a background thread;
+    /// `drain_binary_update` settles the result on the poll. Non-blocking.
     pub fn check_binary_updates(&mut self) {
-        self.set_loading(true, "Проверка обновлений бинарников...");
         self.clear_error();
-        
-        // Take ownership temporarily to avoid borrow issues
-        let updater = self.binary_updater.take();
-        
-        if let Some(updater) = updater {
-            match updater.check_for_updates() {
-                Ok(updates) => {
-                    if updates.is_empty() {
-                        self.update_check_status = UpdateCheckStatus::UpToDate;
-                        self.available_updates.clear();
-                        // Success is not an error: the section's status line
-                        // carries the verdict, the log keeps the trail.
-                        self.log("Все бинарники актуальны");
-                    } else {
-                        self.update_check_status = UpdateCheckStatus::UpdateAvailable(updates.clone());
-                        self.available_updates = updates;
-                        self.log(format!("Доступно обновлений: {}", self.available_updates.len()));
-                    }
-                }
-                Err(e) => {
-                    self.update_check_status = UpdateCheckStatus::Error(e.clone());
-                    self.set_error(format!("Ошибка проверки обновлений: {}", e));
-                }
-            }
-            // Put it back
-            self.binary_updater = Some(updater);
-        } else {
-            let msg = "Обновлятор бинарников не инициализирован".to_string();
-            self.update_check_status = UpdateCheckStatus::Error(msg.clone());
-            self.set_error(&msg);
-        }
-        
-        self.set_loading(false, "");
+        self.spawn_binary_check();
     }
 
     /// Apply a binary update.
@@ -1371,7 +1333,9 @@ impl AppState {
         // Download from the official repository
         let url = "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/lists/ipset-all.txt";
 
-        let content = reqwest::blocking::get(url)
+        let content = crate::updater::http_client()
+            .get(url)
+            .send()
             .map_err(|e| format!("Не удалось скачать IPSet: {}", e))?
             .text()
             .map_err(|e| format!("Не удалось прочитать ответ: {}", e))?;
@@ -1456,40 +1420,12 @@ impl AppState {
     }
 
     /// Check the program's own updates (GUI self-update) against the releases
-    /// repo `updater::PROGRAM_RELEASES_LATEST` (skllfi2/zapret-gui). The repo
-    /// has no releases yet, so this currently reports NoReleases — an honest
-    /// "nothing to update to yet", not an error.
+    /// repo `updater::PROGRAM_RELEASES_LATEST` (skllfi2/zapret-gui). Runs on a
+    /// background thread; `drain_program_update` settles the result on the poll.
+    /// Non-blocking — the UI never waits on the network.
     pub fn check_program_update(&mut self) {
-        self.set_loading(true, "Проверка обновлений программы...");
-        match ProgramUpdater.check() {
-            Ok(ProgramUpdateStatus::NotConfigured) => {
-                self.log("Обновления программы: репозиторий не настроен (PROGRAM_RELEASES_LATEST в updater.rs)");
-                self.program_update_status = ProgramUpdateStatus::NotConfigured;
-            }
-            Ok(ProgramUpdateStatus::NoReleases) => {
-                self.log("Обновления программы: на GitHub-репозитории пока нет релизов");
-                self.program_update_status = ProgramUpdateStatus::NoReleases;
-            }
-            Ok(ProgramUpdateStatus::UpToDate) => {
-                self.log(format!("Программа актуальна: v{}", ProgramUpdater::current_version()));
-                self.program_update_status = ProgramUpdateStatus::UpToDate;
-            }
-            Ok(ProgramUpdateStatus::Available(info)) => {
-                self.log(format!(
-                    "Доступно обновление программы: {} (сейчас v{})",
-                    info.version, info.current_version
-                ));
-                self.program_update_status = ProgramUpdateStatus::Available(info);
-            }
-            Ok(other) => {
-                self.program_update_status = other;
-            }
-            Err(e) => {
-                self.log(format!("Ошибка проверки обновлений программы: {}", e));
-                self.program_update_status = ProgramUpdateStatus::Error(e);
-            }
-        }
-        self.set_loading(false, "");
+        self.clear_error();
+        self.spawn_program_check();
     }
 
     /// Download + verify + swap the running exe; the caller relaunches.
@@ -1582,61 +1518,41 @@ impl AppState {
         Ok(())
     }
 
-    // ==================== Startup auto-update check ====================
+    // ==================== Update checks (background, non-blocking) ====================
 
-    /// Launch the background update check once, when auto-update is enabled —
-    /// called from the first frame's poll (the state constructor runs in tests
-    /// too, and those must never touch the network).
-    pub fn tick_auto_update(&mut self) {
-        if self.startup_update_started || !self.auto_update_enabled {
+    /// Spawn the binary-update check on a background thread (never blocks the
+    /// UI). A no-op when a check is already in flight. Shared by the startup
+    /// auto-check and the manual «Проверить обновления» button.
+    pub fn spawn_binary_check(&mut self) {
+        if self.binary_update_rx.is_some() {
             return;
         }
-        self.startup_update_started = true;
         self.update_check_status = UpdateCheckStatus::Checking;
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let updater = BinaryUpdater::new(zapret_root());
-            let outcome = match updater.check_for_updates() {
-                Ok(updates) => StartupUpdateOutcome::Updates(updates),
-                Err(e) => StartupUpdateOutcome::Error(e),
-            };
-            let _ = tx.send(outcome);
+            let _ = tx.send(updater.check_for_updates());
         });
-        self.startup_update_rx = Some(rx);
-        self.log("Автообновление: проверяю обновления бинарников...");
+        self.binary_update_rx = Some(rx);
     }
 
-    /// Drain the startup check's result (from the frame poll): settle the
-    /// update status, log it, and toast when an update is waiting. Returns
-    /// true when the view must redraw.
-    pub fn drain_startup_update(&mut self, tx: &mut Tx) -> bool {
-        let Some(rx) = self.startup_update_rx.take() else {
+    /// Drain the binary check's result on the frame poll; settle the status,
+    /// log it, and toast when an update is waiting. Returns true to redraw.
+    pub fn drain_binary_update(&mut self, tx: &mut Tx) -> bool {
+        let Some(rx) = self.binary_update_rx.take() else {
             return false;
         };
-        let outcome = match rx.try_recv() {
-            Ok(outcome) => outcome,
-            Err(std::sync::mpsc::TryRecvError::Empty) => {
-                self.startup_update_rx = Some(rx);
-                return false;
-            }
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                StartupUpdateOutcome::Error("поток проверки завершился без результата".to_string())
-            }
-        };
-        match outcome {
-            StartupUpdateOutcome::Updates(updates) => {
+        match rx.try_recv() {
+            Ok(Ok(updates)) => {
                 if updates.is_empty() {
                     self.update_check_status = UpdateCheckStatus::UpToDate;
                     self.available_updates.clear();
-                    self.log("Автообновление: бинарники актуальны");
+                    self.log("Бинарники актуальны");
                 } else {
-                    self.update_check_status = UpdateCheckStatus::UpdateAvailable(updates.clone());
+                    self.update_check_status =
+                        UpdateCheckStatus::UpdateAvailable(updates.clone());
                     self.available_updates = updates.clone();
-                    let line = format!(
-                        "Автообновление: доступно обновлений: {}",
-                        updates.len()
-                    );
-                    self.log(line);
+                    self.log(format!("Доступно обновлений бинарников: {}", updates.len()));
                     self.toasts.push(
                         Toast::new("Доступно обновление бинарников")
                             .description("Настройки → Обновления бинарников")
@@ -1644,13 +1560,95 @@ impl AppState {
                         tx,
                     );
                 }
+                true
             }
-            StartupUpdateOutcome::Error(e) => {
+            Ok(Err(e)) => {
                 self.update_check_status = UpdateCheckStatus::Error(e.clone());
-                self.log(format!("Автообновление: ошибка проверки: {}", e));
+                self.log(format!("Ошибка проверки обновлений: {}", e));
+                true
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                self.binary_update_rx = Some(rx);
+                false
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.update_check_status = UpdateCheckStatus::Error(
+                    "поток проверки завершился без результата".to_string(),
+                );
+                true
             }
         }
-        true
+    }
+
+    /// Spawn the program (GUI) self-update check on a background thread.
+    pub fn spawn_program_check(&mut self) {
+        if self.program_update_rx.is_some() {
+            return;
+        }
+        self.program_update_status = ProgramUpdateStatus::Checking;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(ProgramUpdater.check());
+        });
+        self.program_update_rx = Some(rx);
+    }
+
+    /// Drain the program check's result on the frame poll; settle the status,
+    /// log it, and toast when an update is waiting. Returns true to redraw.
+    pub fn drain_program_update(&mut self, tx: &mut Tx) -> bool {
+        let Some(rx) = self.program_update_rx.take() else {
+            return false;
+        };
+        match rx.try_recv() {
+            Ok(result) => {
+                let status = result.unwrap_or_else(|e| ProgramUpdateStatus::Error(e));
+                match &status {
+                    ProgramUpdateStatus::UpToDate => self.log("Программа актуальна"),
+                    ProgramUpdateStatus::NoReleases => {
+                        self.log("Обновления программы: на GitHub-репозитории пока нет релизов")
+                    }
+                    ProgramUpdateStatus::Available(info) => {
+                        self.log(format!("Доступно обновление программы: {}", info.version));
+                        self.toasts.push(
+                            Toast::new(format!("Доступна версия {}", info.version))
+                                .description(
+                                    "Настройки → Программа → «Установить и перезапустить»",
+                                )
+                                .tone(anomaly_rune_ui::Tone::Accent),
+                            tx,
+                        );
+                    }
+                    ProgramUpdateStatus::Error(e) => {
+                        self.log(format!("Ошибка проверки обновлений программы: {}", e));
+                    }
+                    _ => {}
+                }
+                self.program_update_status = status;
+                true
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                self.program_update_rx = Some(rx);
+                false
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.program_update_status = ProgramUpdateStatus::Error(
+                    "поток проверки завершился без результата".to_string(),
+                );
+                true
+            }
+        }
+    }
+
+    /// Launch the startup binary auto-check once, when enabled — called from
+    /// the first frame's poll (the state constructor runs in tests too, and
+    /// those must never touch the network).
+    pub fn tick_auto_update(&mut self) {
+        if self.startup_update_started || !self.auto_update_enabled {
+            return;
+        }
+        self.startup_update_started = true;
+        self.log("Автообновление: проверяю обновления бинарников...");
+        self.spawn_binary_check();
     }
 
     // ==================== Strategy test suite ====================

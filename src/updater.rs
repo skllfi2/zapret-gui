@@ -17,6 +17,21 @@ use sha2::{Sha256, Digest};
 const GITHUB_API_LATEST: &str =
     "https://api.github.com/repos/Flowseal/zapret-discord-youtube/releases/latest";
 
+/// How long any GitHub/update HTTP call may take before it is abandoned. A
+/// slow or unreachable endpoint must not hang a check (or the UI thread it
+/// runs on) indefinitely.
+const HTTP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// A blocking HTTP client with the shared timeout and user agent — every
+/// update/network call goes through this so none can hang forever.
+pub fn http_client() -> reqwest::blocking::Client {
+    reqwest::blocking::Client::builder()
+        .timeout(HTTP_TIMEOUT)
+        .user_agent("Zapret-GUI")
+        .build()
+        .unwrap_or_default()
+}
+
 /// A GitHub release asset with its canonical SHA256 digest.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReleaseAsset {
@@ -117,10 +132,8 @@ impl BinaryUpdater {
 
     /// Fetch the latest release from GitHub (assets include SHA256 digests).
     pub fn fetch_latest_release(&self) -> Result<ReleaseInfo, String> {
-        let client = reqwest::blocking::Client::new();
-        let response = client
+        let response = http_client()
             .get(GITHUB_API_LATEST)
-            .header("User-Agent", "Zapret-GUI")
             .send()
             .map_err(|e| format!("Failed to query GitHub API: {}", e))?;
 
@@ -219,8 +232,7 @@ impl BinaryUpdater {
 
     /// Download a URL to a local path.
     fn download_to(&self, url: &str, dest: &Path) -> Result<(), String> {
-        let client = reqwest::blocking::Client::new();
-        let response = client
+        let response = http_client()
             .get(url)
             .send()
             .map_err(|e| format!("Failed to download: {}", e))?;
@@ -397,17 +409,27 @@ fn copy_dir_contents(src: &Path, dst: &Path) -> Result<(), String> {
 pub const PROGRAM_RELEASES_LATEST: &str =
     "https://api.github.com/repos/skllfi2/zapret-gui/releases/latest";
 
-/// Information about a zapret-gui (this program) update.
+/// Information about a zapret-gui (this program) update. A release ships two
+/// self-update assets; which one applies depends on how the running copy was
+/// installed (see [`ProgramUpdater::apply`]):
+/// - the bare `zapret-gui.exe` — rename-swap, for a dev/build-tree copy;
+/// - the `*setup*.exe` installer — `--install-windows`, for an owned
+///   (setup.exe-installed) copy under `%LOCALAPPDATA%\Programs`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProgramUpdateInfo {
     /// Release tag, e.g. "1.2.0".
     pub version: String,
     /// The running program's version (CARGO_PKG_VERSION).
     pub current_version: String,
-    pub download_url: String,
-    /// SHA256 hex of the exe asset (from the GitHub digest).
-    pub checksum: String,
-    pub size_bytes: u64,
+    /// Bare `zapret-gui.exe` asset (dev-build rename-swap), if the release has one.
+    pub exe_url: Option<String>,
+    /// SHA256 hex of that asset (from the GitHub digest).
+    pub exe_checksum: Option<String>,
+    pub exe_size: u64,
+    /// `*setup*.exe` installer asset (owned-install update), if the release has one.
+    pub setup_url: Option<String>,
+    /// SHA256 hex of that asset.
+    pub setup_checksum: Option<String>,
 }
 
 /// Status of a program update check.
@@ -415,6 +437,9 @@ pub struct ProgramUpdateInfo {
 pub enum ProgramUpdateStatus {
     #[default]
     Idle,
+    /// A check is running on a background thread (the result arrives through
+    /// the poll drain); the row shows "проверяется…" meanwhile.
+    Checking,
     /// `PROGRAM_RELEASES_LATEST` is not set — no repository to check.
     NotConfigured,
     /// The repository exists but has no published releases yet (GitHub answers
@@ -451,32 +476,44 @@ pub fn classify_program_release(
     let assets = release["assets"]
         .as_array()
         .ok_or("Missing assets in release")?;
+    // The bare exe (dev rename-swap) and the installer (owned-install update);
+    // a release ships both, but either alone is still usable for its copy type.
+    let name_of = |a: &serde_json::Value| a["name"].as_str().unwrap_or("").to_ascii_lowercase();
     let exe_asset = assets
         .iter()
-        .find(|a| a["name"].as_str().unwrap_or("").eq_ignore_ascii_case("zapret-gui.exe"));
-    let Some(exe_asset) = exe_asset else {
-        return Err("The release has no zapret-gui.exe asset".to_string());
+        .find(|a| name_of(a) == "zapret-gui.exe");
+    let setup_asset = assets
+        .iter()
+        .find(|a| name_of(a).ends_with(".exe") && name_of(a).contains("setup"));
+    if exe_asset.is_none() && setup_asset.is_none() {
+        return Err("The release has no zapret-gui.exe or setup.exe asset".to_string());
+    }
+    let digest_of = |a: &serde_json::Value| {
+        a["digest"]
+            .as_str()
+            .unwrap_or("")
+            .trim_start_matches("sha256:")
+            .to_string()
+    };
+    let url_of = |a: &serde_json::Value| {
+        a["browser_download_url"].as_str().unwrap_or("").to_string()
     };
     Ok(ProgramUpdateStatus::Available(ProgramUpdateInfo {
         version,
         current_version: current_version.to_string(),
-        download_url: exe_asset["browser_download_url"]
-            .as_str()
-            .unwrap_or("")
-            .to_string(),
-        checksum: exe_asset["digest"]
-            .as_str()
-            .unwrap_or("")
-            .trim_start_matches("sha256:")
-            .to_string(),
-        size_bytes: exe_asset["size"].as_u64().unwrap_or(0),
+        exe_url: exe_asset.map(url_of),
+        exe_checksum: exe_asset.map(digest_of),
+        exe_size: exe_asset.and_then(|a| a["size"].as_u64()).unwrap_or(0),
+        setup_url: setup_asset.map(url_of),
+        setup_checksum: setup_asset.map(digest_of),
     }))
 }
 
-/// The program (GUI) self-updater: checks the configured releases repo and swaps
-/// the running exe in place. Windows allows renaming a running exe (only deleting
-/// the mapped image fails), so the swap is: `exe → exe.old`, download → `exe`,
-/// relaunch; the `.old` file is cleaned up on the next start.
+/// The program (GUI) self-updater. Checks the configured releases repo, then
+/// applies the update by the copy's install type ([`Self::apply`]): an owned
+/// (setup.exe) copy hands off to the installer's `--install-windows`; a
+/// build-tree copy rename-swaps the bare exe (`exe → exe.old`, new → `exe`,
+/// relaunch; `.old` is cleaned up on the next start).
 pub struct ProgramUpdater;
 
 impl ProgramUpdater {
@@ -492,10 +529,8 @@ impl ProgramUpdater {
         if PROGRAM_RELEASES_LATEST.is_empty() {
             return Ok(ProgramUpdateStatus::NotConfigured);
         }
-        let client = reqwest::blocking::Client::new();
-        let response = client
+        let response = http_client()
             .get(PROGRAM_RELEASES_LATEST)
-            .header("User-Agent", "Zapret-GUI")
             .send()
             .map_err(|e| format!("Failed to query GitHub API: {}", e))?;
 
@@ -506,18 +541,61 @@ impl ProgramUpdater {
         classify_program_release(status, &release, &Self::current_version())
     }
 
-    /// Download + verify + swap the running exe. On success the caller relaunches
-    /// — the old process must exit for the new one to run.
+    /// Apply the update, choosing the path by how the running copy was
+    /// installed:
+    /// - **owned install** (a `setup.exe` put an `install.json` receipt beside
+    ///   the exe): download the new `*setup*.exe`, verify it, and hand off to
+    ///   the installer's own `--install-windows` path — it closes this process,
+    ///   does the staged swap into `%LOCALAPPDATA%\Programs`, refreshes the
+    ///   receipt, and relaunches. This ends the process (the swap needs it gone).
+    /// - **dev/build-tree copy**: download the bare `zapret-gui.exe`, verify it,
+    ///   and rename-swap it in place; the caller relaunches.
     pub fn apply(&self, update: &ProgramUpdateInfo) -> Result<(), String> {
+        if is_owned_install() {
+            self.apply_owned(update)
+        } else {
+            self.apply_dev(update)
+        }
+    }
+
+    /// Owned install: hand the update to the installer (`--install-windows`).
+    /// Does not return on success — the process exits so the installer can swap
+    /// the root.
+    fn apply_owned(&self, update: &ProgramUpdateInfo) -> Result<(), String> {
+        let url = update.setup_url.as_deref().ok_or(
+            "В релизе нет setup.exe — установленное приложение так не обновить",
+        )?;
+        let temp = std::env::temp_dir()
+            .join(format!("zapret_gui_setup_{}.exe", std::process::id()));
+        download_file(url, &temp)?;
+        if let Some(sum) = update.setup_checksum.as_deref().filter(|s| !s.is_empty()) {
+            verify_file_checksum(&temp, sum).map_err(|e| {
+                let _ = fs::remove_file(&temp);
+                format!("SHA256 verification failed: {}", e)
+            })?;
+        }
+        spawn_installer(&temp)?;
+        // The installer close-runs this process and swaps the install root; exit
+        // so the swap can proceed.
+        std::process::exit(0);
+    }
+
+    /// Dev/build-tree copy: rename-swap the bare exe in place; the caller
+    /// relaunches.
+    fn apply_dev(&self, update: &ProgramUpdateInfo) -> Result<(), String> {
+        let url = update
+            .exe_url
+            .as_deref()
+            .ok_or("В релизе нет zapret-gui.exe — эту копию так не обновить")?;
         let exe =
             std::env::current_exe().map_err(|e| format!("Failed to get program path: {}", e))?;
 
         let temp =
             std::env::temp_dir().join(format!("zapret_gui_update_{}.exe", std::process::id()));
-        download_file(&update.download_url, &temp)?;
+        download_file(url, &temp)?;
 
-        if !update.checksum.is_empty() {
-            verify_file_checksum(&temp, &update.checksum).map_err(|e| {
+        if let Some(sum) = update.exe_checksum.as_deref().filter(|s| !s.is_empty()) {
+            verify_file_checksum(&temp, sum).map_err(|e| {
                 let _ = fs::remove_file(&temp);
                 format!("SHA256 verification failed: {}", e)
             })?;
@@ -552,10 +630,57 @@ impl ProgramUpdater {
     }
 }
 
+/// The rune-update install receipt filename, written beside the exe in an
+/// owned (setup.exe-installed) copy.
+const INSTALL_RECEIPT: &str = "install.json";
+
+/// Whether a directory holds a rune-update install receipt — i.e. the copy is
+/// an owned (setup.exe) install rather than a bare build-tree exe.
+pub fn has_install_receipt(dir: &Path) -> bool {
+    dir.join(INSTALL_RECEIPT).is_file()
+}
+
+/// Whether the running exe is an owned (setup.exe) install: a receipt sits
+/// beside it. Owned installs update through the installer; build-tree copies
+/// rename-swap.
+pub fn is_owned_install() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .map(|dir| has_install_receipt(&dir))
+        .unwrap_or(false)
+}
+
+/// Spawn the downloaded installer detached (it survives this process exiting)
+/// with `--install-windows --quiet`: rune-update's owned-install update path —
+/// it close-runs the current process, does the staged swap into the install
+/// root, refreshes the receipt, and relaunches the new build.
+#[cfg(windows)]
+fn spawn_installer(setup_exe: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    Command::new(setup_exe)
+        .args(["--install-windows", "--quiet"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("Не удалось запустить установщик обновления: {}", e))?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn spawn_installer(_setup_exe: &Path) -> Result<(), String> {
+    Err("Обновление установленного приложения поддерживается только на Windows".to_string())
+}
+
 /// Download a URL to a local path (module-level twin of BinaryUpdater::download_to).
 fn download_file(url: &str, dest: &Path) -> Result<(), String> {
-    let client = reqwest::blocking::Client::new();
-    let response = client
+    let response = http_client()
         .get(url)
         .send()
         .map_err(|e| format!("Failed to download: {}", e))?;

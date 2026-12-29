@@ -1,0 +1,59 @@
+# Builds a GitHub release of Zapret GUI with BOTH self-update assets:
+#   - zapret-gui.exe            (the bare binary — dev-build rename-swap self-update)
+#   - zapret-gui-*-setup.exe    (the self-extracting installer — owned-install self-update
+#                                and fresh installs; rune bundle win-setup)
+#
+# Requires: cargo, the `rune` CLI (rune bundle), and `gh` (authenticated for skllfi2/zapret-gui).
+#
+# Usage:
+#   powershell -ExecutionPolicy Bypass -File tools\make-release.ps1                 # tag v<cargo version>
+#   powershell -ExecutionPolicy Bypass -File tools\make-release.ps1 -Tag v0.2.0     # explicit tag
+#   powershell -ExecutionPolicy Bypass -File tools\make-release.ps1 -Notes "changelog..."
+
+param(
+    [string]$Tag = "",
+    [string]$Title = "",
+    [string]$Notes = ""
+)
+
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+Set-Location $root
+
+# --- Version / tag defaults from Cargo.toml ---
+$cargo = Get-Content (Join-Path $root "Cargo.toml") -Raw
+$version = "0.0.0"
+if ($cargo -match '(?m)^version\s*=\s*"([^"]+)"') { $version = $matches[1] }
+if (-not $Tag) { $Tag = "v$version" }
+if (-not $Title) { $Title = "Zapret GUI $Tag" }
+if (-not $Notes) { $Notes = "Zapret GUI $Tag" }
+
+Write-Host "==> Release $Tag (version $version)"
+
+# --- 1. Release build (bare exe) ---
+Write-Host "==> cargo build --release"
+cargo build --release
+if ($LASTEXITCODE -ne 0) { Write-Host "error: cargo build --release failed"; exit $LASTEXITCODE }
+$exe = Join-Path $root "target\release\zapret-gui.exe"
+if (-not (Test-Path $exe)) { Write-Host "error: $exe not found after build"; exit 1 }
+
+# --- 2. Installer (setup.exe) via the existing bundler ---
+Write-Host "==> rune bundle (win-setup)"
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "tools\make-setup.ps1") -NoBuild
+if ($LASTEXITCODE -ne 0) { Write-Host "error: make-setup.ps1 failed"; exit $LASTEXITCODE }
+$setup = Get-ChildItem (Join-Path $root "target\release\bundle") -Filter "*setup*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $setup) { Write-Host "error: setup.exe not found in target\release\bundle"; exit 1 }
+
+Write-Host ("==> assets: {0} ({1:N1} MB), {2} ({3:N1} MB)" -f $exe.Name, ($exe.Length/1MB), $setup.Name, ($setup.Length/1MB))
+
+# --- 3. Create the GitHub release with both assets ---
+Write-Host "==> gh release create $Tag"
+gh release create $Tag $exe.FullName $setup.FullName --title $Title --notes $Notes
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "error: gh release create failed (does $Tag already exist? is gh authenticated?)"
+    exit $LASTEXITCODE
+}
+
+Write-Host ""
+Write-Host "Release $Tag published:"
+gh release view $Tag --json url -q .url
