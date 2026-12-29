@@ -28,7 +28,10 @@ use crate::zapret::strategy::{Substitutions, list_strategies};
 use crate::zapret::{ProcessAdapter, ServiceAdapter, Strategy};
 use crate::config::{UserLists, UserSettings};
 use crate::diagnostics::Diagnostics;
-use crate::updater::{BinaryUpdater, ProgramUpdateStatus, ProgramUpdater, UpdateCheckStatus, BinaryUpdateInfo};
+use crate::updater::{
+    BinaryUpdater, ProgramUpdateStatus, ProgramUpdater, UpdateCheckStatus, BinaryUpdateInfo,
+    StagedUpdate, is_owned_install,
+};
 
 /// CREATE_NO_WINDOW flag for suppressing console windows on Windows
 #[cfg(windows)]
@@ -259,6 +262,16 @@ pub struct AppState {
     pub startup_update_started: bool,
     pub binary_update_rx: Option<std::sync::mpsc::Receiver<Result<Vec<BinaryUpdateInfo>, String>>>,
     pub program_update_rx: Option<std::sync::mpsc::Receiver<Result<ProgramUpdateStatus, String>>>,
+    // Applying an update also runs heavy I/O (download/verify/extract, ~100 MB)
+    // on a background thread so the UI keeps rendering its loading indicator
+    // instead of freezing; the drain settles the service restart + state on the
+    // main thread. The binary apply STAGES while the service keeps running (the
+    // download is not downtime — #6) and stops only for the brief install.
+    pub binary_apply_rx: Option<std::sync::mpsc::Receiver<Result<StagedUpdate, String>>>,
+    pub binary_apply_index: Option<usize>,
+    pub program_apply_rx: Option<std::sync::mpsc::Receiver<Result<PathBuf, String>>>,
+    pub program_apply_owned: bool,
+    pub program_apply_version: String,
     // Active fake blobs (bin/ACTIVE_DISCORD_UDP.bin, ACTIVE_GAME_UDP.bin) —
     // the original's "Replace Active Fakes" (service.bat:978-1088): swap their
     // content with another .bin from bin/, identified by SHA256
@@ -1116,74 +1129,135 @@ impl AppState {
     /// Stops the zapret service first (replacing winws2.exe / WinDivert64.sys
     /// while in use is unsafe), downloads + verifies SHA256 + extracts +
     /// installs the new bundle, then restarts the service if it was running.
-    pub fn apply_binary_update(&mut self, index: usize) -> Result<(), String> {
+    /// Start applying a binary update on a background thread (#1: the ~100 MB
+    /// download/verify/extract no longer runs in the button handler, so the UI
+    /// keeps rendering its loading indicator instead of freezing). The service
+    /// is NOT stopped here — staging happens while zapret keeps serving (#6);
+    /// the brief stop→install→start happens in [`drain_binary_apply`] once the
+    /// files are staged. Returns immediately; the result arrives via the drain.
+    pub fn begin_binary_update(&mut self, index: usize) -> Result<(), String> {
         if index >= self.available_updates.len() {
             return Err("Invalid update index".to_string());
         }
-
+        if self.binary_apply_rx.is_some() {
+            return Ok(()); // already applying — ignore a double click
+        }
         let update = self.available_updates[index].clone();
         self.set_loading(true, format!("Обновление {}...", update.name));
+        self.clear_error();
 
-        // Stop the service before replacing binaries: overwriting winws2.exe /
-        // WinDivert64.sys while the service runs is unsafe, so a failed stop
-        // aborts — with the admin hint, since a failed stop almost always means
-        // the app simply isn't elevated.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // A fresh updater on the worker thread; staging only touches the
+            // temp dir, so it needs no share with the UI-thread updater.
+            let updater = BinaryUpdater::new(zapret_root());
+            let _ = tx.send(updater.stage_update(&update));
+        });
+        self.binary_apply_rx = Some(rx);
+        self.binary_apply_index = Some(index);
+        Ok(())
+    }
+
+    /// Drain the binary apply result on the frame poll. On success this is where
+    /// the brief downtime happens (#6): stop the service → install the staged
+    /// files → start it again. Returns true to redraw.
+    pub fn drain_binary_apply(&mut self, tx: &mut Tx) -> bool {
+        let Some(rx) = self.binary_apply_rx.take() else {
+            return false;
+        };
+        let staged = match rx.try_recv() {
+            Ok(result) => result,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                self.binary_apply_rx = Some(rx);
+                return false; // still staging — keep the loading indicator up
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.set_loading(false, "");
+                self.set_error("поток обновления бинарников завершился без результата");
+                self.binary_apply_index = None;
+                return true;
+            }
+        };
+        let index = self.binary_apply_index.take();
+        self.binary_apply_rx = None;
+
+        let staged = match staged {
+            Ok(staged) => staged,
+            Err(e) => {
+                // Staging failed before the service was touched — nothing to undo.
+                self.set_loading(false, "");
+                self.set_error(format!("Ошибка обновления: {}", e));
+                self.toasts
+                    .push(Toast::danger("Ошибка обновления").description(e), tx);
+                return true;
+            }
+        };
+
+        let Some(index) = index else {
+            let _ = std::fs::remove_dir_all(&staged.temp_dir);
+            self.set_loading(false, "");
+            return true;
+        };
+        let name = self
+            .available_updates
+            .get(index)
+            .map(|u| u.name.clone())
+            .unwrap_or_default();
+
+        // Staged OK — now the brief downtime: stop → install → start (#6).
+        // Overwriting winws2.exe / WinDivert64.sys while the service runs is
+        // unsafe, so a failed stop aborts (with the admin hint, since a failed
+        // stop almost always means the app isn't elevated).
         let was_running = self.service_running;
         if was_running {
-            self.log("Остановка службы перед обновлением...");
+            self.log("Остановка службы перед установкой...");
             if let Err(e) = self.stop_service() {
+                let _ = std::fs::remove_dir_all(&staged.temp_dir);
                 self.set_loading(false, "");
-                let msg = format!(
+                self.set_error(format!(
                     "Не удалось остановить службу перед обновлением: {} — остановите службу zapret вручную или запустите приложение от имени администратора",
                     e
+                ));
+                self.toasts.push(
+                    Toast::danger("Ошибка обновления")
+                        .description("служба не остановлена"),
+                    tx,
                 );
-                self.set_error(&msg);
-                return Err(msg);
+                return true;
             }
         }
 
-        // Take ownership temporarily to avoid borrow issues
-        let updater = self.binary_updater.take();
+        let install_result = if let Some(u) = self.binary_updater.take() {
+            let r = u.install_staged(&staged);
+            self.binary_updater = Some(u);
+            r
+        } else {
+            Err("обновлятор бинарников недоступен".to_string())
+        };
 
-        if let Some(updater) = updater {
-            let result = updater.apply_update(&update);
-            self.binary_updater = Some(updater);
-
-            match result {
-                Ok(_) => {
-                    self.log(format!("Zapret bundle {} установлен", update.name));
-                    self.available_updates.remove(index);
-                    // Success is not an error (the modal's toast says so): log
-                    // the trail, refresh the version cache the About page reads,
-                    // and settle the check status now that the newest bundle is
-                    // in place.
-                    self.log(format!("Zapret обновлён до {}", update.available_version));
-                    self.zapret_version = zapret_binary_version();
-                    if self.available_updates.is_empty() {
-                        self.update_check_status = UpdateCheckStatus::UpToDate;
-                    }
-
-                    // Rescan binaries after update
-                    if let Some(u) = self.binary_updater.as_mut() {
-                        if let Err(e) = u.scan_current_binaries() {
-                            self.log(format!("Warning: failed to rescan binaries: {}", e));
-                        }
+        match install_result {
+            Ok(()) => {
+                self.log(format!("Zapret bundle {} установлен", name));
+                self.available_updates.remove(index);
+                self.log(format!("Zapret обновлён до {}", staged.version));
+                self.zapret_version = zapret_binary_version();
+                if self.available_updates.is_empty() {
+                    self.update_check_status = UpdateCheckStatus::UpToDate;
+                }
+                if let Some(u) = self.binary_updater.as_mut() {
+                    if let Err(e) = u.scan_current_binaries() {
+                        self.log(format!("Warning: failed to rescan binaries: {}", e));
                     }
                 }
-                Err(e) => {
-                    self.set_error(format!("Ошибка обновления: {}", e));
-                    // Restart service if we stopped it and the update failed
-                    if was_running {
-                        let _ = self.start_service();
-                        self.check_service_status();
-                    }
-                    self.set_loading(false, "");
-                    return Err(e);
-                }
+                self.toasts.push(Toast::success(format!("{} обновлён", name)), tx);
+            }
+            Err(e) => {
+                self.set_error(format!("Ошибка обновления: {}", e));
+                self.toasts
+                    .push(Toast::danger("Ошибка обновления").description(e), tx);
             }
         }
 
-        // Restart the service if it was running before the update
         if was_running {
             self.log("Запуск службы после обновления...");
             if let Err(e) = self.start_service() {
@@ -1198,7 +1272,7 @@ impl AppState {
         }
 
         self.set_loading(false, "");
-        Ok(())
+        true
     }
 
     /// Get a summary of the current status
@@ -1428,15 +1502,95 @@ impl AppState {
         self.spawn_program_check();
     }
 
-    /// Download + verify + swap the running exe; the caller relaunches.
-    pub fn apply_program_update(&mut self) -> Result<(), String> {
-        let ProgramUpdateStatus::Available(info) = self.program_update_status.clone() else {
-            return Err("Нет доступного обновления программы".to_string());
+    /// Start downloading + verifying the program update on a background thread
+    /// (#1: the ~50-75 MB download no longer runs in the button handler, so the
+    /// UI keeps rendering its loading indicator). The finalize — handing off to
+    /// the installer (owned copy) or the rename-swap (build-tree copy) — runs in
+    /// [`drain_program_apply`] once the asset is staged.
+    pub fn begin_program_update(&mut self) -> Result<(), String> {
+        if self.program_apply_rx.is_some() {
+            return Ok(()); // already applying — ignore a double click
+        }
+        let info = match &self.program_update_status {
+            ProgramUpdateStatus::Available(info) => info.clone(),
+            _ => return Err("Нет доступного обновления программы".to_string()),
         };
-        self.log(format!("Установка обновления программы v{}...", info.version));
-        ProgramUpdater.apply(&info)?;
-        self.log("Исполняемый файл заменён — перезапуск...");
+        let owned = is_owned_install();
+        self.program_apply_owned = owned;
+        self.program_apply_version = info.version.clone();
+        self.set_loading(true, "Загрузка обновления программы...");
+        self.clear_error();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(ProgramUpdater.download_verify(&info, owned));
+        });
+        self.program_apply_rx = Some(rx);
         Ok(())
+    }
+
+    /// Drain the program-update download result on the frame poll, then finalize:
+    /// an owned copy hands off to the installer (which exits this process), a
+    /// build-tree copy rename-swaps the exe and relaunches. Returns true to
+    /// redraw. (A successful owned handoff never returns — the process exits.)
+    pub fn drain_program_apply(&mut self, tx: &mut Tx) -> bool {
+        let Some(rx) = self.program_apply_rx.take() else {
+            return false;
+        };
+        let temp = match rx.try_recv() {
+            Ok(result) => result,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                self.program_apply_rx = Some(rx);
+                return false; // still downloading — keep the loading indicator up
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.set_loading(false, "");
+                self.set_error("поток обновления программы завершился без результата");
+                return true;
+            }
+        };
+        self.program_apply_rx = None;
+        let owned = self.program_apply_owned;
+        let version = std::mem::take(&mut self.program_apply_version);
+
+        let temp = match temp {
+            Ok(temp) => temp,
+            Err(e) => {
+                self.set_loading(false, "");
+                self.set_error(format!("Ошибка обновления программы: {}", e));
+                self.toasts
+                    .push(Toast::danger("Ошибка обновления программы").description(e), tx);
+                return true;
+            }
+        };
+
+        if owned {
+            // Handoff to the installer: spawns it detached, then exits this
+            // process so the installer can swap the root. Never returns on
+            // success; a spawn failure is reported like any other error.
+            if let Err(e) = ProgramUpdater.handoff_to_installer(&temp) {
+                let _ = std::fs::remove_file(&temp);
+                self.set_loading(false, "");
+                self.set_error(format!("Ошибка запуска установщика обновления: {}", e));
+                self.toasts
+                    .push(Toast::danger("Ошибка обновления программы").description(e), tx);
+            }
+            return true;
+        }
+
+        match ProgramUpdater.swap_exe(&temp) {
+            Ok(()) => {
+                self.log(format!("Программа обновлена до v{} — перезапуск...", version));
+                tx.relaunch();
+            }
+            Err(e) => {
+                self.set_loading(false, "");
+                self.set_error(format!("Ошибка установки обновления: {}", e));
+                self.toasts
+                    .push(Toast::danger("Ошибка обновления программы").description(e), tx);
+            }
+        }
+        true
     }
 
     // ==================== P2: YouTube WS ====================

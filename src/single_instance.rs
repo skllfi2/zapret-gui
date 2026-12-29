@@ -78,11 +78,15 @@ mod windows {
         // exits, which is exactly the guard's lifetime semantics.
         unsafe {
             match CreateMutexW(None, false, name) {
-                Ok(handle) => {
+                // windows-rs's HANDLE is `Copy` with no drop-close, so simply not
+                // closing it keeps the mutex owned until the process exits (the OS
+                // closes the handle then) — exactly the guard's lifetime. No
+                // explicit release is needed (and `mem::forget` on a Copy is a
+                // no-op).
+                Ok(_) => {
                     if GetLastError() == ERROR_ALREADY_EXISTS {
                         return false;
                     }
-                    std::mem::forget(handle);
                     true
                 }
                 // Could not create the mutex (e.g. access denied): fail open and

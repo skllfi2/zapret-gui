@@ -483,12 +483,11 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
             .key("install-program-update")
             .help("Заменить исполняемый файл и перезапустить приложение")
             .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
-                match s.apply_program_update() {
-                    Ok(()) => {
-                        // The exe is swapped on disk; relaunch into the new one.
-                        tx.relaunch();
-                    }
-                    Err(e) => { s.toasts.push(Toast::danger("Ошибка обновления программы").description(e), tx); }
+                // Kick off the async download (#1); drain_program_apply finalizes
+                // — installer handoff for an owned copy, swap+relaunch for a dev
+                // copy. Only an immediate refusal toasts here.
+                if let Err(e) = s.begin_program_update() {
+                    s.toasts.push(Toast::danger("Ошибка обновления программы").description(e), tx);
                 }
                 tx.instant();
             })
@@ -1042,10 +1041,11 @@ pub fn mount_update_modal(s: &AppState, p: Paint, layer: &mut Vec<El>) {
         .key("modal-confirm")
         .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
             s.pending_update = None;
-            if let Err(e) = s.apply_binary_update(idx) {
+            // Kick off the async apply (#1): the loading indicator renders on
+            // the next frame and drain_binary_apply toasts the outcome. Only an
+            // immediate refusal (bad index) toasts here.
+            if let Err(e) = s.begin_binary_update(idx) {
                 s.toasts.push(Toast::danger("Ошибка обновления").description(e), tx);
-            } else {
-                s.toasts.push(Toast::success(format!("{} обновлён", name)), tx);
             }
             tx.instant();
         })

@@ -81,6 +81,15 @@ fn main() {
         if s.drain_program_update(tx) {
             changed = true;
         }
+        // Apply paths (#1): the heavy download/verify/extract runs on a worker
+        // thread; these drains settle the service restart + state (and toast the
+        // outcome) on the main thread, so the UI never freezes mid-apply.
+        if s.drain_binary_apply(tx) {
+            changed = true;
+        }
+        if s.drain_program_apply(tx) {
+            changed = true;
+        }
         changed
     }
 

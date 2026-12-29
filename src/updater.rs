@@ -92,6 +92,26 @@ impl Default for UpdateCheckStatus {
     }
 }
 
+/// A downloaded + verified + extracted zapret update awaiting installation.
+/// Produced by [`BinaryUpdater::stage_update`] on a worker thread and consumed
+/// by [`BinaryUpdater::install_staged`] on the UI thread once the service is
+/// stopped — so the slow download runs while zapret keeps serving, and the
+/// service stop covers only the brief install. `Send` so it crosses the apply
+/// channel.
+pub struct StagedUpdate {
+    /// Temp dir holding the downloaded zip and its `extracted/` subtree.
+    pub temp_dir: PathBuf,
+    /// The zapret version the staged files carry (bumps `version.txt` on install).
+    pub version: String,
+}
+
+impl StagedUpdate {
+    /// The directory the update's `bin/` + `lua/` were extracted into.
+    pub fn extract_dir(&self) -> PathBuf {
+        self.temp_dir.join("extracted")
+    }
+}
+
 /// Archive-based zapret updater with version tracking and SHA256 verification.
 ///
 /// `zapret_dir` is the runtime zapret root: the folder containing `bin/` and
@@ -196,7 +216,14 @@ impl BinaryUpdater {
     /// NOTE: the caller is responsible for stopping the zapret service before
     /// calling this (replacing winws2.exe / WinDivert64.sys while in use is unsafe)
     /// and restarting it afterwards.
-    pub fn apply_update(&self, update: &BinaryUpdateInfo) -> Result<(), String> {
+    /// Download + verify + extract an update WITHOUT installing it. This is the
+    /// slow part (~100 MB over the network) and runs off the UI thread while the
+    /// zapret service keeps running — so the brief service stop is only the
+    /// install, not the download (see `AppState::begin_binary_update`). Returns
+    /// the staged files for [`install_staged`](Self::install_staged). On any
+    /// failure the temp dir is removed (#7: no orphaned downloads on a failed
+    /// stage).
+    pub fn stage_update(&self, update: &BinaryUpdateInfo) -> Result<StagedUpdate, String> {
         // 1. Download the archive to a temp dir
         let temp_dir = std::env::temp_dir().join(format!("zapret_update_{}", std::process::id()));
         let _ = fs::remove_dir_all(&temp_dir);
@@ -204,30 +231,53 @@ impl BinaryUpdater {
             .map_err(|e| format!("Failed to create temp dir: {}", e))?;
 
         let zip_path = temp_dir.join(&update.name);
-        self.download_to(&update.download_url, &zip_path)?;
+        if let Err(e) = self.download_to(&update.download_url, &zip_path) {
+            let _ = fs::remove_dir_all(&temp_dir);
+            return Err(e);
+        }
 
         // 2. Verify SHA256 against the GitHub-provided digest
         if !update.checksum.is_empty() {
-            self.verify_checksum(&zip_path, &update.checksum).map_err(|e| {
+            if let Err(e) = self.verify_checksum(&zip_path, &update.checksum) {
                 let _ = fs::remove_dir_all(&temp_dir);
-                format!("SHA256 verification failed: {}", e)
-            })?;
+                return Err(format!("SHA256 verification failed: {}", e));
+            }
         }
 
         // 3. Extract the archive
         let extract_dir = temp_dir.join("extracted");
-        self.extract_zip(&zip_path, &extract_dir)?;
+        if let Err(e) = self.extract_zip(&zip_path, &extract_dir) {
+            let _ = fs::remove_dir_all(&temp_dir);
+            return Err(e);
+        }
 
-        // 4. Install bin/ + lua/ and bump version.txt
-        self.install_from_extracted(&extract_dir, &update.available_version)
+        Ok(StagedUpdate {
+            temp_dir,
+            version: update.available_version.clone(),
+        })
+    }
+
+    /// Install staged files (bin/ + lua/, version bump) and remove the temp dir.
+    /// This is the brief part that needs the zapret service stopped.
+    pub fn install_staged(&self, staged: &StagedUpdate) -> Result<(), String> {
+        let result = self
+            .install_from_extracted(&staged.extract_dir(), &staged.version)
             .map_err(|e| {
-                let _ = fs::remove_dir_all(&temp_dir);
+                // Install failed: drop the staged temp dir (#7) — a retry
+                // re-downloads rather than reusing a half-installed tree.
+                let _ = fs::remove_dir_all(&staged.temp_dir);
                 e
             })?;
+        let _ = fs::remove_dir_all(&staged.temp_dir);
+        Ok(result)
+    }
 
-        // 5. Cleanup temp
-        let _ = fs::remove_dir_all(&temp_dir);
-        Ok(())
+    /// Synchronous convenience: stage then install in one call. The async apply
+    /// path calls [`stage_update`](Self::stage_update) on a worker thread and
+    /// [`install_staged`](Self::install_staged) on the UI thread instead.
+    pub fn apply_update(&self, update: &BinaryUpdateInfo) -> Result<(), String> {
+        let staged = self.stage_update(update)?;
+        self.install_staged(&staged)
     }
 
     /// Download a URL to a local path.
@@ -611,68 +661,84 @@ impl ProgramUpdater {
     /// - **dev/build-tree copy**: download the bare `zapret-gui.exe`, verify it,
     ///   and rename-swap it in place; the caller relaunches.
     pub fn apply(&self, update: &ProgramUpdateInfo) -> Result<(), String> {
-        if is_owned_install() {
-            self.apply_owned(update)
+        let owned = is_owned_install();
+        let temp = self.download_verify(update, owned)?;
+        if owned {
+            self.handoff_to_installer(&temp)
         } else {
-            self.apply_dev(update)
+            self.swap_exe(&temp)
         }
     }
 
-    /// Owned install: hand the update to the installer (`--install-windows`).
-    /// Does not return on success — the process exits so the installer can swap
-    /// the root.
-    fn apply_owned(&self, update: &ProgramUpdateInfo) -> Result<(), String> {
-        let url = update.setup_url.as_deref().ok_or(
-            "В релизе нет setup.exe — установленное приложение так не обновить",
-        )?;
-        let temp = std::env::temp_dir()
-            .join(format!("zapret_gui_setup_{}.exe", std::process::id()));
-        download_file(url, &temp)?;
-        if let Some(sum) = update.setup_checksum.as_deref().filter(|s| !s.is_empty()) {
-            verify_file_checksum(&temp, sum).map_err(|e| {
-                let _ = fs::remove_file(&temp);
-                format!("SHA256 verification failed: {}", e)
-            })?;
+    /// Download + verify the update asset for the given install type into a temp
+    /// file, WITHOUT applying it. Runs off the UI thread (the slow ~50-75 MB
+    /// download); returns the staged temp path for the finalize step —
+    /// [`handoff_to_installer`](Self::handoff_to_installer) for an owned copy,
+    /// [`swap_exe`](Self::swap_exe) for a build-tree copy. On any failure the
+    /// temp file is removed (#7: no orphaned downloads on a failed stage).
+    pub fn download_verify(
+        &self,
+        update: &ProgramUpdateInfo,
+        owned: bool,
+    ) -> Result<PathBuf, String> {
+        let (url, checksum, temp_name) = if owned {
+            (
+                update.setup_url.as_deref().ok_or(
+                    "В релизе нет setup.exe — установленное приложение так не обновить",
+                )?,
+                update.setup_checksum.as_deref(),
+                format!("zapret_gui_setup_{}.exe", std::process::id()),
+            )
+        } else {
+            (
+                update.exe_url.as_deref().ok_or(
+                    "В релизе нет zapret-gui.exe — эту копию так не обновить",
+                )?,
+                update.exe_checksum.as_deref(),
+                format!("zapret_gui_update_{}.exe", std::process::id()),
+            )
+        };
+        let temp = std::env::temp_dir().join(temp_name);
+        if let Err(e) = download_file(url, &temp) {
+            let _ = fs::remove_file(&temp);
+            return Err(e);
         }
-        spawn_installer(&temp)?;
+        if let Some(sum) = checksum.filter(|s| !s.is_empty()) {
+            if let Err(e) = verify_file_checksum(&temp, sum) {
+                let _ = fs::remove_file(&temp);
+                return Err(format!("SHA256 verification failed: {}", e));
+            }
+        }
+        Ok(temp)
+    }
+
+    /// Owned-install finalize: hand the staged setup.exe to the installer
+    /// (`--install-windows`), which closes this process and swaps the install
+    /// root. Does not return on success — the process exits so the swap can
+    /// proceed.
+    pub fn handoff_to_installer(&self, temp: &Path) -> Result<(), String> {
+        spawn_installer(temp)?;
         // The installer close-runs this process and swaps the install root; exit
         // so the swap can proceed.
         std::process::exit(0);
     }
 
-    /// Dev/build-tree copy: rename-swap the bare exe in place; the caller
-    /// relaunches.
-    fn apply_dev(&self, update: &ProgramUpdateInfo) -> Result<(), String> {
-        let url = update
-            .exe_url
-            .as_deref()
-            .ok_or("В релизе нет zapret-gui.exe — эту копию так не обновить")?;
+    /// Build-tree-copy finalize: rename-swap the staged exe into place. Windows
+    /// allows renaming a running exe; the old image parks as `<exe>.old` and is
+    /// cleaned up on the next start. The caller relaunches.
+    pub fn swap_exe(&self, temp: &Path) -> Result<(), String> {
         let exe =
             std::env::current_exe().map_err(|e| format!("Failed to get program path: {}", e))?;
-
-        let temp =
-            std::env::temp_dir().join(format!("zapret_gui_update_{}.exe", std::process::id()));
-        download_file(url, &temp)?;
-
-        if let Some(sum) = update.exe_checksum.as_deref().filter(|s| !s.is_empty()) {
-            verify_file_checksum(&temp, sum).map_err(|e| {
-                let _ = fs::remove_file(&temp);
-                format!("SHA256 verification failed: {}", e)
-            })?;
-        }
-
-        // Windows allows renaming a running exe; the old image parks as <exe>.old
-        // and is cleaned up on the next start.
         let old = exe.with_file_name(format!(
             "{}.old",
             exe.file_name().unwrap_or_default().to_string_lossy()
         ));
         let _ = fs::remove_file(&old);
         fs::rename(&exe, &old).map_err(|e| {
-            let _ = fs::remove_file(&temp);
+            let _ = fs::remove_file(temp);
             format!("Failed to swap the executable (close the app and retry): {}", e)
         })?;
-        if let Err(e) = fs::rename(&temp, &exe) {
+        if let Err(e) = fs::rename(temp, &exe) {
             let _ = fs::rename(&old, &exe); // rollback
             return Err(format!("Failed to install the update: {}", e));
         }
