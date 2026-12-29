@@ -34,8 +34,12 @@ Write-Host "==> Release $Tag (version $version)"
 Write-Host "==> cargo build --release"
 cargo build --release
 if ($LASTEXITCODE -ne 0) { Write-Host "error: cargo build --release failed"; exit $LASTEXITCODE }
-$exe = Join-Path $root "target\release\zapret-gui.exe"
-if (-not (Test-Path $exe)) { Write-Host "error: $exe not found after build"; exit 1 }
+# Get-Item (not a bare path string): downstream uses $exe.Name/.Length/.FullName,
+# which a [string] from Join-Path does not have — that silently dropped the bare
+# exe asset from `gh release create` (it received $null).
+$exePath = Join-Path $root "target\release\zapret-gui.exe"
+if (-not (Test-Path $exePath)) { Write-Host "error: $exePath not found after build"; exit 1 }
+$exe = Get-Item $exePath
 
 # --- 2. Installer (setup.exe) via the existing bundler ---
 Write-Host "==> rune bundle (win-setup)"
