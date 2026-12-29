@@ -3,7 +3,6 @@ use rune::{AppSpec, App, Cx, El, ColorScheme, Titlebar, Tx, col};
 use rune::tok;
 use anomaly_rune_ui::{Paint, DensityProfile, ToastOverlay};
 use zapret_gui::ui::views;
-use zapret_gui::tray::TrayIcon;
 
 /// Application version
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -45,14 +44,6 @@ fn main() {
     }
 
     env_logger::init();
-
-    // Initialize tray icon
-    let mut tray = TrayIcon::new().ok();
-    if let Some(ref mut t) = tray {
-        if let Err(e) = t.show() {
-            eprintln!("Failed to show tray icon: {}", e);
-        }
-    }
 
     // Per-frame poll: expire toasts + tick confirm-button state + drain the
     // strategy-test worker's progress events + the startup auto-update check
@@ -138,11 +129,6 @@ fn main() {
         .centered();
 
     app.run();
-
-    // Cleanup tray icon on exit
-    if let Some(mut t) = tray {
-        t.hide();
-    }
 }
 
 fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {

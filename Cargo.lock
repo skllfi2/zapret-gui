@@ -2973,7 +2973,6 @@ dependencies = [
  "log",
  "reqwest",
  "rune",
- "rune-headless",
  "rune-kit",
  "rune-theme-opencode",
  "rune-update",
