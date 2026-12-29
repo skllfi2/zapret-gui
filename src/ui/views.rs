@@ -7,7 +7,7 @@ use crate::app::{AppState, Section, EditingList, open_url_in_browser, zapret_roo
 use crate::testing::TestKind;
 use crate::updater::ProgramUpdateStatus;
 use crate::zapret::settings::{GameFilterMode, YoutubeWsMode};
-use rune::{ChromeInsets, Color, El, ScrollSpec, Tx, col, el, icon, row, text, text_input, TextStyle};
+use rune::{ChromeInsets, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune::tok::type_;
 use anomaly_rune_ui::{
     Paint, SettingsSection, SettingsRow, StatusPill, Tone, Toast, ConfirmButton, Callout,
@@ -138,6 +138,14 @@ pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El 
                 .build(p),
         )
         .row(
+            // The strategy the service runs: the one recorded in its registry
+            // key (written on install / strategy start). The «Стратегии» page
+            // owns selection + manual runs; this is just what the service uses.
+            SettingsRow::new("service-strategy", "Стратегия службы")
+                .description(s.active_strategy.as_deref().unwrap_or("Не задана — установите службу с выбранной стратегией"))
+                .build(p),
+        )
+        .row(
             SettingsRow::new("admin-status", "Права администратора")
                 .description(if s.is_admin {
                     "Запущено с правами администратора"
@@ -199,27 +207,28 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
         })
         .build(p);
 
-    let read_registry_btn = Button::new("Прочитать из реестра")
+    // Sync the picker with what the service registry holds (the strategy the
+    // service runs) — "select the registered one", not a separate registry view.
+    let read_registry_btn = Button::new("Выбрать из реестра")
         .tone(ButtonTone::Ghost)
         .key("read-registry")
+        .help("Выбрать в списке стратегию, записанную в реестре службы (как при запуске службы)")
         .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
             s.read_current_strategy();
             s.selected_strategy = s.active_strategy.clone();
-            let msg = s.active_strategy.clone().unwrap_or_else(|| "не выбрана".to_string());
-            s.toasts.push(Toast::new(format!("Стратегия из реестра: {}", msg)).tone(Tone::Accent), tx);
+            let msg = s.active_strategy.clone().unwrap_or_else(|| "не задана".to_string());
+            s.toasts.push(Toast::new(format!("Выбрана стратегия из реестра: {}", msg)).tone(Tone::Accent), tx);
             tx.instant();
         })
         .build(p);
 
+    // A single status row: the strategy currently applied (written to the
+    // service registry on start). The picker below is the *selection*; this is
+    // what is actually running — the two are distinct and both worth showing.
     let strategy_section = SettingsSection::new("strategies", "Стратегии обхода")
         .row(
             SettingsRow::new("current-strategy", "Активная стратегия")
-                .description(s.active_strategy.as_deref().unwrap_or("Не выбрана"))
-                .build(p),
-        )
-        .row(
-            SettingsRow::new("registry-strategy", "Стратегия в реестре")
-                .description("Читается из HKLM\\System\\CurrentControlSet\\Services\\zapret")
+                .description(s.active_strategy.as_deref().unwrap_or("Не запущена"))
                 .build(p),
         );
 
@@ -541,113 +550,9 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
         })
         .build(p);
 
-    // List editing area (shown when editing)
-    let editing_area = if s.editing_list != EditingList::None {
-        let list_name = match s.editing_list {
-            EditingList::General => "list-general.txt",
-            EditingList::Exclude => "list-exclude.txt",
-            EditingList::Ipset => "ipset-all.txt",
-            EditingList::None => "",
-        };
-
-        let save_btn = Button::new("Сохранить")
-            .tone(ButtonTone::Primary)
-            .key("save-editing")
-            .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
-                match s.save_editing() {
-                    Ok(_) => { s.toasts.push(Toast::success("Список сохранён"), tx); }
-                    Err(e) => { s.toasts.push(Toast::danger("Ошибка сохранения").description(e), tx); }
-                }
-                tx.instant();
-            })
-            .build(p);
-
-        let cancel_btn = Button::new("Отмена")
-            .tone(ButtonTone::Ghost)
-            .key("cancel-editing")
-            .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
-                s.cancel_edit();
-                tx.instant();
-            })
-            .build(p);
-
-        col()
-            .key("editing-area")
-            .w_full()
-            .gap(8.0)
-            .child(text(format!("Редактирование: {}", list_name)).font(type_::TITLE).color(t.text))
-            .child(
-                text_input(&s.editing_buffer, TextStyle::new(13.0, 400.0))
-                    .key("list-editor")
-                    .w_full()
-                    .h(200.0)
-                    .fill(t.bg)
-                    .radius(6.0)
-            )
-            .child(
-                row()
-                    .gap(12.0)
-                    .child(save_btn)
-                    .child(cancel_btn)
-            )
-    } else {
-        el().key("no-editing")
-    };
-
-    // List displays (read-only view)
-    let list_displays = col()
-        .gap(12.0)
-        .child(
-            col()
-                .gap(4.0)
-                .child(text("list-general.txt").font(type_::BODY).color(t.text_secondary))
-                .child(
-                    col()
-                        .key("list-general-display")
-                        .w_full()
-                        .h(100.0)
-                        .fill(t.bg)
-                        .radius(6.0)
-                        .px(12.0)
-                        .py(8.0)
-                        .scroll(ScrollSpec::default())
-                        .child(text(&s.list_general).font(type_::BODY).color(t.text).wrap())
-                )
-        )
-        .child(
-            col()
-                .gap(4.0)
-                .child(text("list-exclude.txt").font(type_::BODY).color(t.text_secondary))
-                .child(
-                    col()
-                        .key("list-exclude-display")
-                        .w_full()
-                        .h(100.0)
-                        .fill(t.bg)
-                        .radius(6.0)
-                        .px(12.0)
-                        .py(8.0)
-                        .scroll(ScrollSpec::default())
-                        .child(text(&s.list_exclude).font(type_::BODY).color(t.text).wrap())
-                )
-        )
-        .child(
-            col()
-                .gap(4.0)
-                .child(text("ipset-all.txt").font(type_::BODY).color(t.text_secondary))
-                .child(
-                    col()
-                        .key("ipset-all-display")
-                        .w_full()
-                        .h(100.0)
-                        .fill(t.bg)
-                        .radius(6.0)
-                        .px(12.0)
-                        .py(8.0)
-                        .scroll(ScrollSpec::default())
-                        .child(text(&s.ipset_all).font(type_::BODY).color(t.text).wrap())
-                )
-        );
+    // List contents are no longer rendered inline (the read-only displays and
+    // the inline editor crowded the page); editing happens in the modal mounted
+    // by `mount_list_editor_modal` (see main.rs), opened by the buttons below.
 
     // The event journal: the old standalone Логи page, now a settings section —
     // the journal is a settings concern, not a navigation item.
@@ -705,8 +610,8 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
     // block on this page has one; the cluster used to float headerless.
     let lists_section = SettingsSection::new("lists", "Списки")
         .row(
-            SettingsRow::new("lists-info", "Редактирование списков")
-                .description("list-general.txt, list-exclude.txt, ipset-all.txt — редактируются в приложении и сохраняются в lists/ рядом с приложением")
+            SettingsRow::new("lists-info", "Файлы списков")
+                .description("list-general.txt, list-exclude.txt, ipset-all.txt — кнопка «Редактировать» открывает окно правки; файлы хранятся в lists/ рядом с приложением")
                 .build(p),
         );
 
@@ -726,9 +631,7 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
                 .child(edit_exclude_btn)
                 .child(edit_ipset_btn)
         )
-        .child(editing_area)
         .child(reload_lists_btn)
-        .child(list_displays)
         .child(
             row()
                 .gap(12.0)
@@ -1156,6 +1059,82 @@ pub fn mount_update_modal(s: &AppState, p: Paint, layer: &mut Vec<El>) {
         .click_outside(true)
         .on_close(|s: &mut AppState| {
             s.pending_update = None;
+        })
+        .mount(p, layer);
+}
+
+/// Mount the list-editing modal while a list is open for editing (`begin_edit`
+/// set `editing_list`). A wide dialog with a multi-line editor bound to the
+/// shared `editing_buffer` and Save/Cancel in the footer; the read-only inline
+/// displays it replaces keep the Settings page uncluttered. Closing the sheet
+/// (Escape) cancels; the backdrop does not dismiss, so edits are never lost by
+/// a stray click.
+pub fn mount_list_editor_modal(s: &AppState, p: Paint, layer: &mut Vec<El>) {
+    if s.editing_list == EditingList::None {
+        return;
+    }
+    let (file, description) = match s.editing_list {
+        EditingList::General => (
+            "list-general.txt",
+            "Правила обхода для всего трафика — по одному правилу (диапазон IP, домен, порт) на строку.",
+        ),
+        EditingList::Exclude => (
+            "list-exclude.txt",
+            "Домены и адреса, исключённые из обхода — по одному на строку.",
+        ),
+        EditingList::Ipset => (
+            "ipset-all.txt",
+            "IP-наборы для IPSet Filter — по одному на строку.",
+        ),
+        EditingList::None => return,
+    };
+
+    // The kit's multi-line field: Return inserts a newline (this is a document,
+    // not a chat composer), it fills the dialog and scrolls past a fixed height.
+    let editor = rune_kit::TextArea::new(&s.editing_buffer)
+        .rows(16)
+        .max_height(400.0)
+        .scroll_bar(true)
+        .width(None)
+        .return_inserts_newline(true)
+        .placeholder("Одно правило на строку")
+        .on_edit(|s: &mut AppState| &mut s.editing_buffer)
+        .build(p.k)
+        .key("list-editor-area");
+
+    let save_btn = Button::new("Сохранить")
+        .tone(ButtonTone::Primary)
+        .key("save-editing")
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+            match s.save_editing() {
+                Ok(_) => { s.toasts.push(Toast::success("Список сохранён"), tx); }
+                Err(e) => { s.toasts.push(Toast::danger("Ошибка сохранения").description(e), tx); }
+            }
+            tx.instant();
+        })
+        .build(p);
+
+    let cancel_btn = Button::new("Отмена")
+        .tone(ButtonTone::Ghost)
+        .key("cancel-editing")
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+            s.cancel_edit();
+            tx.instant();
+        })
+        .build(p);
+
+    let panel = ModalPanel::new("list-editor", format!("Редактирование: {}", file), ModalWidth::Wide)
+        .description(description)
+        .body(editor)
+        .button(cancel_btn)
+        .button(save_btn)
+        .build(p);
+
+    ModalSheet::new("list-editor-sheet", panel)
+        .bounds(ScrimBounds::Window)
+        .click_outside(false)
+        .on_close(|s: &mut AppState| {
+            s.cancel_edit();
         })
         .mount(p, layer);
 }
