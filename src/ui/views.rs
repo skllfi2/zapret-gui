@@ -442,6 +442,9 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
         ProgramUpdateStatus::NotConfigured => {
             "Репозиторий обновлений не настроен — укажите PROGRAM_RELEASES_LATEST в updater.rs".to_string()
         }
+        ProgramUpdateStatus::NoReleases => {
+            "На GitHub-репозитории релизов пока нет — обновление станет доступно после публикации первого релиза".to_string()
+        }
         ProgramUpdateStatus::UpToDate => {
             format!("Установлена последняя версия v{}", env!("CARGO_PKG_VERSION"))
         }

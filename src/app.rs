@@ -1455,15 +1455,20 @@ impl AppState {
         }
     }
 
-    /// Check the program's own updates (GUI self-update). The releases repo is
-    /// `updater::PROGRAM_RELEASES_LATEST` — empty until the project publishes
-    /// GUI releases, so the check reports NotConfigured without touching the net.
+    /// Check the program's own updates (GUI self-update) against the releases
+    /// repo `updater::PROGRAM_RELEASES_LATEST` (skllfi2/zapret-gui). The repo
+    /// has no releases yet, so this currently reports NoReleases — an honest
+    /// "nothing to update to yet", not an error.
     pub fn check_program_update(&mut self) {
         self.set_loading(true, "Проверка обновлений программы...");
         match ProgramUpdater.check() {
             Ok(ProgramUpdateStatus::NotConfigured) => {
                 self.log("Обновления программы: репозиторий не настроен (PROGRAM_RELEASES_LATEST в updater.rs)");
                 self.program_update_status = ProgramUpdateStatus::NotConfigured;
+            }
+            Ok(ProgramUpdateStatus::NoReleases) => {
+                self.log("Обновления программы: на GitHub-репозитории пока нет релизов");
+                self.program_update_status = ProgramUpdateStatus::NoReleases;
             }
             Ok(ProgramUpdateStatus::UpToDate) => {
                 self.log(format!("Программа актуальна: v{}", ProgramUpdater::current_version()));

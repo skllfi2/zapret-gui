@@ -137,16 +137,55 @@ mod tests {
     }
 
     #[test]
-    fn test_program_update_not_configured() {
-        let mut state = AppState::new();
+    fn test_classify_program_release() {
+        use zapret_gui::updater::{
+            classify_program_release, ProgramUpdateStatus, PROGRAM_RELEASES_LATEST,
+        };
 
-        // PROGRAM_RELEASES_LATEST is empty until the project publishes GUI
-        // releases → the check reports NotConfigured without touching the network.
-        state.check_program_update();
+        // The repo is wired (no longer the empty "NotConfigured" placeholder).
+        assert!(!PROGRAM_RELEASES_LATEST.is_empty());
+        assert!(PROGRAM_RELEASES_LATEST.contains("skllfi2/zapret-gui"));
+
+        // 404 → NoReleases (the repo exists but has no releases published yet).
+        let not_found = serde_json::json!({"message": "Not Found"});
         assert!(matches!(
-            state.program_update_status,
-            zapret_gui::updater::ProgramUpdateStatus::NotConfigured
+            classify_program_release(404, &not_found, "0.1.0"),
+            Ok(ProgramUpdateStatus::NoReleases)
         ));
+
+        // Same tag as the running version → UpToDate.
+        let same = serde_json::json!({"tag_name": "0.1.0", "assets": []});
+        assert!(matches!(
+            classify_program_release(200, &same, "0.1.0"),
+            Ok(ProgramUpdateStatus::UpToDate)
+        ));
+
+        // Newer tag with the exe asset → Available (digest stripped of sha256:).
+        let newer = serde_json::json!({
+            "tag_name": "0.2.0",
+            "assets": [{
+                "name": "zapret-gui.exe",
+                "browser_download_url": "https://example/zapret-gui.exe",
+                "digest": "sha256:abc123",
+                "size": 12345
+            }]
+        });
+        match classify_program_release(200, &newer, "0.1.0") {
+            Ok(ProgramUpdateStatus::Available(info)) => {
+                assert_eq!(info.version, "0.2.0");
+                assert_eq!(info.current_version, "0.1.0");
+                assert_eq!(info.checksum, "abc123");
+                assert_eq!(info.size_bytes, 12345);
+            }
+            other => panic!("expected Available, got {:?}", other),
+        }
+
+        // A release without the exe asset → Err (can't self-update from it).
+        let no_asset = serde_json::json!({"tag_name": "0.2.0", "assets": [{"name": "setup.exe"}]});
+        assert!(classify_program_release(200, &no_asset, "0.1.0").is_err());
+
+        // A non-2xx, non-404 status → Err.
+        assert!(classify_program_release(500, &serde_json::json!({}), "0.1.0").is_err());
     }
 
     #[test]

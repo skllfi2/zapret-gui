@@ -388,11 +388,14 @@ fn copy_dir_contents(src: &Path, dst: &Path) -> Result<(), String> {
 
 // ==================== Program (GUI) self-update ====================
 
-/// GitHub releases API URL for the zapret-gui program itself. Empty until the
-/// project publishes releases; the check then reports `NotConfigured` instead of
-/// hitting a repository that does not exist. Asset convention: `zapret-gui.exe`
-/// with GitHub's `sha256:` digest; version = release tag.
-pub const PROGRAM_RELEASES_LATEST: &str = "";
+/// GitHub releases API URL for the zapret-gui program itself. Asset convention:
+/// a `zapret-gui.exe` asset with GitHub's `sha256:` digest; version = release
+/// tag. The repository exists (skllfi2/zapret-gui) but has no releases yet —
+/// `releases/latest` then answers 404, which [`ProgramUpdater::check`] reports
+/// as [`ProgramUpdateStatus::NoReleases`] (honest "nothing to update to yet",
+/// not an error). Empty only if the project is ever moved/de-featured.
+pub const PROGRAM_RELEASES_LATEST: &str =
+    "https://api.github.com/repos/skllfi2/zapret-gui/releases/latest";
 
 /// Information about a zapret-gui (this program) update.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -414,9 +417,60 @@ pub enum ProgramUpdateStatus {
     Idle,
     /// `PROGRAM_RELEASES_LATEST` is not set — no repository to check.
     NotConfigured,
+    /// The repository exists but has no published releases yet (GitHub answers
+    /// 404 on `releases/latest`). Not an error — there is simply nothing to
+    /// update to until the first release ships.
+    NoReleases,
     UpToDate,
     Available(ProgramUpdateInfo),
     Error(String),
+}
+
+/// Classify a GitHub `releases/latest` response into a [`ProgramUpdateStatus`].
+/// Pure (status code + parsed JSON + the running version) so the whole verdict
+/// logic — 404 → no releases, same tag → up to date, newer tag with a
+/// `zapret-gui.exe` asset → available — is unit-testable without a network.
+pub fn classify_program_release(
+    status: u16,
+    release: &serde_json::Value,
+    current_version: &str,
+) -> Result<ProgramUpdateStatus, String> {
+    if status == 404 {
+        return Ok(ProgramUpdateStatus::NoReleases);
+    }
+    if !(200..300).contains(&status) {
+        return Err(format!("GitHub API returned status: {}", status));
+    }
+    let version = release["tag_name"]
+        .as_str()
+        .ok_or("Missing tag_name in release")?
+        .to_string();
+    if version == current_version {
+        return Ok(ProgramUpdateStatus::UpToDate);
+    }
+    let assets = release["assets"]
+        .as_array()
+        .ok_or("Missing assets in release")?;
+    let exe_asset = assets
+        .iter()
+        .find(|a| a["name"].as_str().unwrap_or("").eq_ignore_ascii_case("zapret-gui.exe"));
+    let Some(exe_asset) = exe_asset else {
+        return Err("The release has no zapret-gui.exe asset".to_string());
+    };
+    Ok(ProgramUpdateStatus::Available(ProgramUpdateInfo {
+        version,
+        current_version: current_version.to_string(),
+        download_url: exe_asset["browser_download_url"]
+            .as_str()
+            .unwrap_or("")
+            .to_string(),
+        checksum: exe_asset["digest"]
+            .as_str()
+            .unwrap_or("")
+            .trim_start_matches("sha256:")
+            .to_string(),
+        size_bytes: exe_asset["size"].as_u64().unwrap_or(0),
+    }))
 }
 
 /// The program (GUI) self-updater: checks the configured releases repo and swaps
@@ -431,7 +485,9 @@ impl ProgramUpdater {
         env!("CARGO_PKG_VERSION").to_string()
     }
 
-    /// Check the configured releases repo for a newer GUI build.
+    /// Check the configured releases repo for a newer GUI build. Network-bound;
+    /// the response classification lives in [`classify_program_release`] (pure,
+    /// unit-tested without a network).
     pub fn check(&self) -> Result<ProgramUpdateStatus, String> {
         if PROGRAM_RELEASES_LATEST.is_empty() {
             return Ok(ProgramUpdateStatus::NotConfigured);
@@ -443,49 +499,11 @@ impl ProgramUpdater {
             .send()
             .map_err(|e| format!("Failed to query GitHub API: {}", e))?;
 
-        if !response.status().is_success() {
-            return Err(format!("GitHub API returned status: {}", response.status()));
-        }
-
-        let release: serde_json::Value = response
-            .json()
-            .map_err(|e| format!("Failed to parse GitHub response: {}", e))?;
-
-        let version = release["tag_name"]
-            .as_str()
-            .ok_or("Missing tag_name in release")?
-            .to_string();
-
-        let current = Self::current_version();
-        if version == current {
-            return Ok(ProgramUpdateStatus::UpToDate);
-        }
-
-        let assets = release["assets"]
-            .as_array()
-            .ok_or("Missing assets in release")?;
-
-        let exe_asset = assets
-            .iter()
-            .find(|a| a["name"].as_str().unwrap_or("").eq_ignore_ascii_case("zapret-gui.exe"));
-        let Some(exe_asset) = exe_asset else {
-            return Err("The release has no zapret-gui.exe asset".to_string());
-        };
-
-        Ok(ProgramUpdateStatus::Available(ProgramUpdateInfo {
-            version,
-            current_version: current,
-            download_url: exe_asset["browser_download_url"]
-                .as_str()
-                .unwrap_or("")
-                .to_string(),
-            checksum: exe_asset["digest"]
-                .as_str()
-                .unwrap_or("")
-                .trim_start_matches("sha256:")
-                .to_string(),
-            size_bytes: exe_asset["size"].as_u64().unwrap_or(0),
-        }))
+        let status = response.status().as_u16();
+        // A 404 (no releases yet) carries no useful JSON; Null is fine because
+        // the classifier short-circuits on the status before reading the body.
+        let release: serde_json::Value = response.json().unwrap_or_default();
+        classify_program_release(status, &release, &Self::current_version())
     }
 
     /// Download + verify + swap the running exe. On success the caller relaunches
