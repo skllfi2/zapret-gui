@@ -282,21 +282,8 @@ impl BinaryUpdater {
 
     /// Download a URL to a local path.
     fn download_to(&self, url: &str, dest: &Path) -> Result<(), String> {
-        let response = http_client()
-            .get(url)
-            .send()
-            .map_err(|e| format!("Failed to download: {}", e))?;
-
-        if !response.status().is_success() {
-            return Err(format!("Download failed with status: {}", response.status()));
-        }
-
-        let bytes = response
-            .bytes()
-            .map_err(|e| format!("Failed to read response: {}", e))?;
-
-        fs::write(dest, &bytes)
-            .map_err(|e| format!("Failed to write {}: {}", dest.display(), e))
+        // Single streaming download path (#8); the method form just names it.
+        download_file(url, dest)
     }
 
     /// Safe zip extraction — rejects path-traversal entries (`..`, absolute).
@@ -377,35 +364,10 @@ impl BinaryUpdater {
 
     /// Verify a file's SHA256 against an expected hex digest (case-insensitive).
     pub fn verify_checksum(&self, path: &Path, expected_checksum: &str) -> Result<(), String> {
-        use std::io::Read;
-
-        if !path.exists() {
-            return Err(format!("File not found: {:?}", path));
-        }
-
-        let mut file = fs::File::open(path)
-            .map_err(|e| format!("Failed to open file: {}", e))?;
-
-        let mut buffer = Vec::new();
-        file.read_to_end(&mut buffer)
-            .map_err(|e| format!("Failed to read file: {}", e))?;
-
-        if buffer.is_empty() {
-            return Err("File is empty".to_string());
-        }
-
-        let mut hasher = Sha256::new();
-        hasher.update(&buffer);
-        let calculated = format!("{:x}", hasher.finalize());
-
-        if calculated.to_lowercase() != expected_checksum.to_lowercase() {
-            return Err(format!(
-                "Checksum mismatch: expected {}, got {}",
-                expected_checksum, calculated
-            ));
-        }
-
-        Ok(())
+        // Unified streaming verification (#8): delegate to the free function,
+        // which hashes in 64 KiB chunks instead of buffering the whole file into
+        // RAM. The old inline version read the entire archive before hashing.
+        verify_file_checksum(path, expected_checksum)
     }
 }
 
@@ -806,7 +768,7 @@ fn spawn_installer(_setup_exe: &Path) -> Result<(), String> {
 
 /// Download a URL to a local path (module-level twin of BinaryUpdater::download_to).
 fn download_file(url: &str, dest: &Path) -> Result<(), String> {
-    let response = http_client()
+    let mut response = http_client()
         .get(url)
         .send()
         .map_err(|e| format!("Failed to download: {}", e))?;
@@ -815,12 +777,16 @@ fn download_file(url: &str, dest: &Path) -> Result<(), String> {
         return Err(format!("Download failed with status: {}", response.status()));
     }
 
-    let bytes = response
-        .bytes()
-        .map_err(|e| format!("Failed to read response: {}", e))?;
-
-    fs::write(dest, &bytes)
-        .map_err(|e| format!("Failed to write {}: {}", dest.display(), e))
+    // Stream the body straight to disk (#8) instead of buffering the whole
+    // ~100 MB response in RAM. On a mid-stream failure a partial file is left
+    // behind, which the caller's temp-cleanup (#7) removes; integrity is
+    // guaranteed by the SHA256 verify that follows, not by the transfer.
+    let mut file =
+        fs::File::create(dest).map_err(|e| format!("Failed to create {}: {}", dest.display(), e))?;
+    response
+        .copy_to(&mut file)
+        .map_err(|e| format!("Failed to write {}: {}", dest.display(), e))?;
+    Ok(())
 }
 
 /// SHA256-verify a file against a hex digest, streamed (the exe is ~100 MB).
