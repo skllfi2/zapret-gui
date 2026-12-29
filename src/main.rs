@@ -16,6 +16,9 @@ pub const WINDOW_SIZE: (f32, f32) = (900.0, 650.0);
 fn global_toggle_theme(s: &mut AppState, tx: &mut Tx) {
     let next = !s.dark.unwrap_or(true);
     s.dark = Some(next);
+    // Persist like the in-settings switch does, so Ctrl+Alt+T survives a restart
+    // instead of snapping back to the saved theme.
+    s.save_settings();
     tx.set_color_scheme(if next { ColorScheme::Dark } else { ColorScheme::Light });
     tx.instant();
 }
@@ -72,14 +75,14 @@ fn main() {
     // Keyboard shortcuts: Ctrl+1..6 switch sections, Ctrl+R refresh, Escape clears error
     fn on_key(s: &mut AppState, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
         use rune::Key;
-        // Ctrl+<digit> section switching (5 opens Settings — the event journal
-        // lives there now)
+        // Ctrl+<digit> switches sections in sidebar order: Service, Strategies,
+        // Diagnostics, Settings, About. (Ctrl+3 and Ctrl+5 used to both hit
+        // Settings — a leftover from the journal moving there.)
         let digit_section = if ev.is_command('1') { Some(Section::Service) }
             else if ev.is_command('2') { Some(Section::Strategies) }
-            else if ev.is_command('3') { Some(Section::Settings) }
-            else if ev.is_command('4') { Some(Section::Diagnostics) }
-            else if ev.is_command('5') { Some(Section::Settings) }
-            else if ev.is_command('6') { Some(Section::About) }
+            else if ev.is_command('3') { Some(Section::Diagnostics) }
+            else if ev.is_command('4') { Some(Section::Settings) }
+            else if ev.is_command('5') { Some(Section::About) }
             else { None };
         if let Some(section) = digit_section {
             s.active_section = section;
