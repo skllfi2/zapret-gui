@@ -688,6 +688,15 @@ impl ProgramUpdater {
     /// Build-tree-copy finalize: rename-swap the staged exe into place. Windows
     /// allows renaming a running exe; the old image parks as `<exe>.old` and is
     /// cleaned up on the next start. The caller relaunches.
+    ///
+    /// Crash window (#9): between the two renames — `exe → exe.old`, then
+    /// `temp → exe` — a kill or power-loss would leave no image at the exe path
+    /// (the previous build survives as `.old`, recoverable by renaming it back).
+    /// The window is ~ms (two adjacent syscalls) and this is the dev/build-tree
+    /// path only: a production owned install updates through the installer's own
+    /// staged swap, which closes the app first. Eliminating it entirely needs
+    /// `ReplaceFileW` or a separate updater process — disproportionate for a
+    /// millisecond window on the dev path, so it is documented rather than fixed.
     pub fn swap_exe(&self, temp: &Path) -> Result<(), String> {
         let exe =
             std::env::current_exe().map_err(|e| format!("Failed to get program path: {}", e))?;
