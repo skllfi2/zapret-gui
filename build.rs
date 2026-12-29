@@ -27,8 +27,12 @@ fn main() {
                     let dst = bin_dst.join(file_name);
                     
                     if src.is_file() {
-                        fs::copy(&src, &dst).ok();
-                        println!("cargo:warning=Copied {}", file_name);
+                        // Silent on success; warn only on a real copy failure
+                        // (the old code warned per copied file and swallowed
+                        // errors with .ok(), so a missing winws2.exe was silent).
+                        if let Err(e) = fs::copy(&src, &dst) {
+                            println!("cargo:warning=Failed to copy bin/{}: {}", file_name, e);
+                        }
                     }
                 }
             }
@@ -49,7 +53,9 @@ fn main() {
                     let dst = lua_dst.join(file_name);
                     
                     if src.is_file() {
-                        fs::copy(&src, &dst).ok();
+                        if let Err(e) = fs::copy(&src, &dst) {
+                            println!("cargo:warning=Failed to copy lua/{}: {}", file_name, e);
+                        }
                     }
                 }
             }
@@ -68,8 +74,8 @@ fn main() {
     let version_src = zapret_dir.join("version.txt");
     let version_dst = target_dir.join("version.txt");
     if version_src.is_file() && !version_dst.exists() {
-        if fs::copy(&version_src, &version_dst).is_ok() {
-            println!("cargo:warning=Seeded version.txt");
+        if let Err(e) = fs::copy(&version_src, &version_dst) {
+            println!("cargo:warning=Failed to seed version.txt: {}", e);
         }
     }
 
@@ -83,8 +89,8 @@ fn main() {
             if let Some(name) = src.file_name().and_then(|n| n.to_str()) {
                 let lower = name.to_lowercase();
                 if src.is_file() && lower.ends_with(".bat") {
-                    if fs::copy(&src, target_dir.join(name)).is_ok() {
-                        println!("cargo:warning=Copied {}", name);
+                    if let Err(e) = fs::copy(&src, target_dir.join(name)) {
+                        println!("cargo:warning=Failed to copy {}: {}", name, e);
                     }
                 }
             }
@@ -129,8 +135,8 @@ fn copy_missing_tree(src: &Path, dst: &Path) {
             fs::create_dir_all(&target).ok();
             copy_missing_tree(&path, &target);
         } else if path.is_file() && !target.exists() {
-            if fs::copy(&path, &target).is_ok() {
-                println!("cargo:warning=Copied {}", target.display());
+            if let Err(e) = fs::copy(&path, &target) {
+                println!("cargo:warning=Failed to copy {}: {}", target.display(), e);
             }
         }
     }
