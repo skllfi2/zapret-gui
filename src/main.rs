@@ -1,5 +1,5 @@
-use zapret_gui::app::{AppState, Section};
-use zapret_gui::config::UserSettings;
+use zapret_gui::app::{AppState, Section, RESOLVED_DARK};
+use zapret_gui::config::{ThemeMode, UserSettings};
 use rune::{AppSpec, App, Cx, El, ColorScheme, Titlebar, Tx, col};
 use rune::tok;
 use anomaly_rune_ui::{Paint, DensityProfile, ToastOverlay};
@@ -46,15 +46,21 @@ fn save_window_size(s: &mut AppState, _tx: &mut Tx) {
     }
 }
 
-/// Global shortcut handler (Ctrl+Alt+T): toggle light/dark theme.
-/// Must be a plain `fn` (no captures) per `App::global_shortcut` signature.
+/// Global shortcut handler (Ctrl+Alt+T): toggle the theme to the opposite of
+/// what's on screen. System materializes as an explicit Light/Dark — the
+/// shortcut pins, it does not cycle back to System. Must be a plain `fn` (no
+/// captures) per `App::global_shortcut` signature.
 fn global_toggle_theme(s: &mut AppState, tx: &mut Tx) {
-    let next = !s.dark.unwrap_or(true);
-    s.dark = Some(next);
+    let next = if RESOLVED_DARK.load(Ordering::Relaxed) {
+        ThemeMode::Light
+    } else {
+        ThemeMode::Dark
+    };
+    s.theme_mode = next;
     // Persist like the in-settings switch does, so Ctrl+Alt+T survives a restart
     // instead of snapping back to the saved theme.
     s.save_settings();
-    tx.set_color_scheme(if next { ColorScheme::Dark } else { ColorScheme::Light });
+    tx.set_color_scheme(s.color_scheme());
     tx.instant();
 }
 
@@ -190,8 +196,15 @@ fn main() {
     // Electron's titleBarOverlay. borderless(true) ignores the titlebar, so it is gone.
     // centered(): open in the middle of the work area (taskbar excluded) instead
     // of wherever the window manager drops a new window.
+    // The initial scheme follows the persisted appearance mode: System hands
+    // the decision to the OS — Rune then follows theme changes live.
+    let initial_scheme = match persisted.theme_mode_or_legacy() {
+        ThemeMode::System => ColorScheme::System,
+        ThemeMode::Light => ColorScheme::Light,
+        ThemeMode::Dark => ColorScheme::Dark,
+    };
     let app = App::new(spec)
-        .color_scheme(ColorScheme::Dark)
+        .color_scheme(initial_scheme)
         .global_shortcut("ctrl+alt+t", global_toggle_theme)
         .titlebar(Titlebar::new(views::TITLEBAR_H))
         .on_close(save_window_size)
@@ -201,9 +214,13 @@ fn main() {
 }
 
 fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
-    let p = Paint::from_cx(cx, s.dark, DensityProfile::Utility);
-    let dark = s.dark.unwrap_or(cx.system_dark());
+    // Resolved dark state: System follows the OS (the runtime keeps
+    // `system_dark` current and requests a redraw when it changes), Light/Dark
+    // are pinned. The cache feeds the theme toggles that get no Cx.
+    let dark = s.resolved_dark(cx.system_dark());
+    let p = Paint::from_cx(cx, Some(dark), DensityProfile::Utility);
     let t = tok::theme(dark);
+    RESOLVED_DARK.store(dark, Ordering::Relaxed);
 
     // Live window size: feeds the adaptive box heights (the sections with
     // fixed-height list/display boxes clamp against it, so they grow with a

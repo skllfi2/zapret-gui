@@ -2,6 +2,47 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
+/// Appearance mode: follow the OS theme, or pinned to light/dark.
+///
+/// Serializes as a lowercase string ("system"/"light"/"dark"). Settings files
+/// written before this field existed carry only the legacy `dark_mode` bool —
+/// [`UserSettings::theme_mode_or_legacy`] bridges the two, mapping an old
+/// explicit choice to Light/Dark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    /// Follow the Windows theme — auto-detected, and updated live when the
+    /// OS theme changes (the runtime re-reads it on WM_SETTINGCHANGE and
+    /// requests a redraw).
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemeMode {
+    /// Labels for the Settings segmented control, in [`ThemeMode::index`] order.
+    pub const LABELS: [&'static str; 3] = ["Системная", "Светлая", "Темная"];
+
+    /// The segment index of this mode.
+    pub fn index(self) -> usize {
+        match self {
+            ThemeMode::System => 0,
+            ThemeMode::Light => 1,
+            ThemeMode::Dark => 2,
+        }
+    }
+
+    /// The mode for a segment index (out of range falls back to System).
+    pub fn from_index(index: usize) -> Self {
+        match index {
+            1 => ThemeMode::Light,
+            2 => ThemeMode::Dark,
+            _ => ThemeMode::System,
+        }
+    }
+}
+
 /// User settings persisted to disk
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserSettings {
@@ -9,6 +50,11 @@ pub struct UserSettings {
     pub last_section: u8,
     /// Dark mode preference (currently always true, but saved for future)
     pub dark_mode: bool,
+    /// Appearance mode; None in files written before the field existed (they
+    /// carry the legacy `dark_mode` bool instead — see
+    /// [`UserSettings::theme_mode_or_legacy`]).
+    #[serde(default)]
+    pub theme_mode: Option<ThemeMode>,
     /// Window width
     pub window_width: f32,
     /// Window height
@@ -20,6 +66,9 @@ impl Default for UserSettings {
         Self {
             last_section: 0,
             dark_mode: true,
+            // A fresh install follows the OS; the legacy bool stays for the
+            // old readers of the file.
+            theme_mode: Some(ThemeMode::System),
             window_width: 900.0,
             window_height: 650.0,
         }
@@ -33,6 +82,18 @@ impl UserSettings {
             .ok()
             .and_then(|content| serde_json::from_str(&content).ok())
             .unwrap_or_default()
+    }
+
+    /// The appearance mode to run with: the persisted `theme_mode` when the
+    /// file has one; otherwise the legacy `dark_mode` bool maps to an explicit
+    /// Light/Dark — an old file always recorded a deliberate choice, so it
+    /// must not silently become "follow the system".
+    pub fn theme_mode_or_legacy(&self) -> ThemeMode {
+        self.theme_mode.unwrap_or(if self.dark_mode {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        })
     }
 
     /// Save settings to file (creating the parent directory when missing)
@@ -131,6 +192,8 @@ mod tests {
         let settings = UserSettings::default();
         assert_eq!(settings.last_section, 0);
         assert!(settings.dark_mode);
+        // A fresh install follows the OS theme.
+        assert_eq!(settings.theme_mode, Some(ThemeMode::System));
         assert_eq!(settings.window_width, 900.0);
         assert_eq!(settings.window_height, 650.0);
     }
@@ -143,6 +206,7 @@ mod tests {
         let settings = UserSettings {
             last_section: 2,
             dark_mode: false,
+            theme_mode: Some(ThemeMode::Light),
             window_width: 1024.0,
             window_height: 768.0,
         };
@@ -154,6 +218,7 @@ mod tests {
         let loaded = UserSettings::load(&path);
         assert_eq!(loaded.last_section, 2);
         assert!(!loaded.dark_mode);
+        assert_eq!(loaded.theme_mode, Some(ThemeMode::Light));
         assert_eq!(loaded.window_width, 1024.0);
         assert_eq!(loaded.window_height, 768.0);
     }
@@ -167,5 +232,46 @@ mod tests {
         let settings = UserSettings::load(&path);
         assert_eq!(settings.last_section, 0);
         assert!(settings.dark_mode);
+        assert_eq!(settings.theme_mode_or_legacy(), ThemeMode::System);
+    }
+
+    /// A settings file written before `theme_mode` existed (the shape every
+    /// installed copy has today) must keep its deliberate Light/Dark choice —
+    /// not silently become "follow the system".
+    #[test]
+    fn test_legacy_file_maps_dark_mode_to_explicit_choice() {
+        let legacy = r#"{
+  "last_section": 2,
+  "dark_mode": true,
+  "window_width": 1100.0,
+  "window_height": 700.0
+}"#;
+        let settings: UserSettings = serde_json::from_str(legacy).unwrap();
+        assert_eq!(settings.theme_mode, None);
+        assert_eq!(settings.theme_mode_or_legacy(), ThemeMode::Dark);
+
+        let legacy_light = legacy.replace("\"dark_mode\": true", "\"dark_mode\": false");
+        let settings: UserSettings = serde_json::from_str(&legacy_light).unwrap();
+        assert_eq!(settings.theme_mode_or_legacy(), ThemeMode::Light);
+    }
+
+    #[test]
+    fn test_theme_mode_serializes_as_lowercase_strings() {
+        let json = serde_json::to_string(&ThemeMode::System).unwrap();
+        assert_eq!(json, "\"system\"");
+        let json = serde_json::to_string(&ThemeMode::Dark).unwrap();
+        assert_eq!(json, "\"dark\"");
+        let mode: ThemeMode = serde_json::from_str("\"light\"").unwrap();
+        assert_eq!(mode, ThemeMode::Light);
+    }
+
+    #[test]
+    fn test_theme_mode_index_roundtrip() {
+        for mode in [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark] {
+            assert_eq!(ThemeMode::from_index(mode.index()), mode);
+        }
+        // Out-of-range indices fall back to System.
+        assert_eq!(ThemeMode::from_index(7), ThemeMode::System);
+        assert_eq!(ThemeMode::LABELS.len(), 3);
     }
 }

@@ -4,8 +4,10 @@
 //! for better testability and maintainability.
 
 use crate::app::{AppState, Section, EditingList, DohAction, open_url_in_browser, zapret_root};
+use crate::config::ThemeMode;
 use crate::doh;
 use crate::testing::TestKind;
+use std::sync::atomic::Ordering;
 use crate::updater::{applicable_update_size, is_owned_install, ProgramUpdateStatus};
 use crate::zapret::settings::{GameFilterMode, YoutubeWsMode};
 use rune::{ChromeInsets, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
@@ -503,19 +505,28 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
         );
 
     // Program settings: theme + GUI self-update. The theme control moved here
-    // from the sidebar foot; the choice persists through settings.dark_mode.
+    // from the sidebar foot; the choice persists through settings.theme_mode.
+    // System / Light / Dark. In System mode the description shows what the
+    // auto-detection currently resolved to (the last frame's dark state) —
+    // the OS-theme change arrives through the runtime's redraw, so the label
+    // is never stale for more than a frame.
+    let theme_desc = if s.theme_mode == ThemeMode::System {
+        let dark_now = crate::app::RESOLVED_DARK.load(Ordering::Relaxed);
+        format!(
+            "Системная — следует теме Windows, сейчас {}. Обновляется автоматически при смене темы в системе",
+            if dark_now { "тёмная" } else { "светлая" }
+        )
+    } else {
+        "Фиксированная тема, сохраняется между запусками. «Системная» автоматически следует теме Windows".to_string()
+    };
     let theme_segmented = Segmented::new(
         "appearance",
-        &["Light", "Dark"],
-        Some(usize::from(s.dark.unwrap_or(true))),
+        &ThemeMode::LABELS,
+        Some(s.theme_mode.index()),
     )
     .on_pick(|s: &mut AppState, index, tx: &mut Tx| {
-        s.dark = Some(index == 1);
-        tx.set_color_scheme(if index == 1 {
-            rune::ColorScheme::Dark
-        } else {
-            rune::ColorScheme::Light
-        });
+        s.theme_mode = ThemeMode::from_index(index);
+        tx.set_color_scheme(s.color_scheme());
         s.save_settings();
         tx.instant();
     })
@@ -584,7 +595,7 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
     let program_section = SettingsSection::new("program", "Программа")
         .row(
             SettingsRow::new("theme", "Тема оформления")
-                .description("Светлая или тёмная; сохраняется между запусками")
+                .description(theme_desc)
                 .control(theme_segmented)
                 .build(p),
         )
@@ -1864,13 +1875,15 @@ pub fn mount_command_palette(s: &AppState, p: Paint, layer: &mut Vec<El>) {
                 "cmd-clear-logs" => s.clear_logs(),
                 "cmd-check-updates" => s.check_binary_updates(),
                 "cmd-toggle-theme" => {
-                    let next = !s.dark.unwrap_or(true);
-                    s.dark = Some(next);
-                    tx.set_color_scheme(if next {
-                        rune::ColorScheme::Dark
+                    // Toggle to the opposite of what's on screen; System
+                    // materializes as an explicit Light/Dark.
+                    let next = if crate::app::RESOLVED_DARK.load(Ordering::Relaxed) {
+                        ThemeMode::Light
                     } else {
-                        rune::ColorScheme::Light
-                    });
+                        ThemeMode::Dark
+                    };
+                    s.theme_mode = next;
+                    tx.set_color_scheme(s.color_scheme());
                 }
                 _ => {}
             }

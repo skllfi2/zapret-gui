@@ -26,7 +26,7 @@ use crate::zapret::settings::{
 };
 use crate::zapret::strategy::{Substitutions, list_strategies};
 use crate::zapret::{ProcessAdapter, ServiceAdapter, Strategy};
-use crate::config::{UserLists, UserSettings};
+use crate::config::{ThemeMode, UserLists, UserSettings};
 use crate::diagnostics::{Diagnostics, DiagnosticsReport};
 use crate::updater::{
     BinaryUpdater, ProgramUpdateStatus, ProgramUpdater, UpdateCheckStatus, BinaryUpdateInfo,
@@ -40,6 +40,11 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 /// Import CommandExt trait for creation_flags method on Windows
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
+
+/// The resolved dark state of the last rendered frame. Theme toggles
+/// (Ctrl+Alt+T, the command palette) get no `Cx`, so "switch to the opposite
+/// of what's on screen" reads this cache — `view` writes it every frame.
+pub static RESOLVED_DARK: AtomicBool = AtomicBool::new(false);
 
 /// The zapret root: the directory holding the exe — bin/, lists/, lua/, utils/ and
 /// the strategy *.bat files (build.rs copies them all next to the binary).
@@ -333,7 +338,8 @@ pub struct AppState {
     pub program_update_status: ProgramUpdateStatus,
     // UI: toasts, theme, confirm state
     pub toasts: ToastHost,
-    pub dark: Option<bool>,
+    /// Appearance mode: System (follow the OS theme, live) / Light / Dark.
+    pub theme_mode: ThemeMode,
     pub remove_state: ConfirmState,
     // UI: modal confirming a binary update (index into available_updates)
     pub pending_update: Option<usize>,
@@ -468,8 +474,10 @@ impl AppState {
         let settings_path = UserSettings::default_path();
         state.settings = UserSettings::load(&settings_path);
 
-        // Theme: resolve the runtime dark preference from persisted settings
-        state.dark = Some(state.settings.dark_mode);
+        // Theme: the persisted appearance mode (System / Light / Dark); old
+        // settings files without the field map their explicit dark_mode to
+        // Light/Dark so an existing choice never silently becomes "follow".
+        state.theme_mode = state.settings.theme_mode_or_legacy();
 
         // Disclosure folds: the two action-oriented clusters start open, the
         // advanced/diagnostic ones folded (their summaries carry the status).
@@ -556,11 +564,39 @@ impl AppState {
             Section::About => 5,
         };
         
-        self.settings.dark_mode = self.dark.unwrap_or(true);
+        self.settings.theme_mode = Some(self.theme_mode);
+        // Legacy bool: the pinned mode when one is chosen; System keeps the
+        // last known value so the file stays coherent for old readers.
+        self.settings.dark_mode = match self.theme_mode {
+            ThemeMode::Light => false,
+            ThemeMode::Dark => true,
+            ThemeMode::System => self.settings.dark_mode,
+        };
 
         let settings_path = UserSettings::default_path();
         if let Err(e) = self.settings.save(&settings_path) {
             self.log(format!("Failed to save settings: {}", e));
+        }
+    }
+
+    /// The resolved dark state for rendering: System follows the OS (the
+    /// runtime keeps `system_dark` current — it re-reads the theme on
+    /// WM_SETTINGCHANGE and requests a redraw), Light/Dark are pinned.
+    pub fn resolved_dark(&self, system_dark: bool) -> bool {
+        match self.theme_mode {
+            ThemeMode::System => system_dark,
+            ThemeMode::Light => false,
+            ThemeMode::Dark => true,
+        }
+    }
+
+    /// The runtime color scheme for the current mode. System hands the
+    /// decision to Rune — which then follows OS theme changes live.
+    pub fn color_scheme(&self) -> rune::ColorScheme {
+        match self.theme_mode {
+            ThemeMode::System => rune::ColorScheme::System,
+            ThemeMode::Light => rune::ColorScheme::Light,
+            ThemeMode::Dark => rune::ColorScheme::Dark,
         }
     }
 
@@ -575,7 +611,12 @@ impl AppState {
             Section::About => 5,
         };
         
-        self.settings.dark_mode = self.dark.unwrap_or(true);
+        self.settings.theme_mode = Some(self.theme_mode);
+        self.settings.dark_mode = match self.theme_mode {
+            ThemeMode::Light => false,
+            ThemeMode::Dark => true,
+            ThemeMode::System => self.settings.dark_mode,
+        };
 
         self.settings.export_to(path)
             .map_err(|e| format!("Failed to export settings: {}", e))
@@ -586,7 +627,7 @@ impl AppState {
         match UserSettings::import_from(path) {
             Ok(settings) => {
                 self.settings = settings;
-                self.dark = Some(self.settings.dark_mode);
+                self.theme_mode = self.settings.theme_mode_or_legacy();
                 
                 // Restore active section (4 was the old standalone Logs page)
                 self.active_section = match self.settings.last_section {
