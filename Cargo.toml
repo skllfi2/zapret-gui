@@ -26,7 +26,7 @@ anomaly-rune-ui = { git = "https://github.com/anomalyco/anomaly-rune-ui", rev = 
 rune-update = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["win-install"] }
 
 # Windows API bindings
-windows = { version = "0.58", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_System_Services",
     "Win32_System_Threading",
