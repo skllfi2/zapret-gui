@@ -381,11 +381,19 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
         );
 
     // Secure DNS (DoH): the diagnostics check warns when no interface has DoH
-    // enabled (DohFlags > 0); this section is its two-way control — provider
-    // pick plus the enable/disable confirmation modal. doh.rs carries the
-    // recipe (templates + interface DNS + the DohFlags the netsh/cmdlets miss).
-    let doh_enabled = s.doh_status.as_ref().map(|st| st.enabled).unwrap_or(false);
+    // enabled (DohFlags > 0); this section is its full control — provider
+    // pick, auto-detected installed provider, and the enable / disable /
+    // switch confirmation modals. doh.rs carries the recipes (templates +
+    // interface DNS + the DohFlags=1 the netsh/cmdlets miss — in the Windows
+    // Settings UI that state reads «Включено (автоматический шаблон)»).
     let doh_provider_idx = s.doh_provider.min(doh::PROVIDERS.len() - 1);
+    let selected = doh::PROVIDERS[doh_provider_idx];
+    let doh_enabled = s.doh_status.as_ref().map(|st| st.enabled).unwrap_or(false);
+    let detected = s
+        .doh_status
+        .as_ref()
+        .map(|st| st.provider)
+        .unwrap_or(doh::Detected::None);
     let doh_provider_segmented = Segmented::new("doh-provider", &doh::LABELS, Some(doh_provider_idx))
         .on_pick(|s: &mut AppState, index, tx: &mut Tx| {
             s.doh_provider = index;
@@ -393,30 +401,92 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
         })
         .build(p);
 
+    // Status line: name the installed provider when it's one of ours; say so
+    // when it's a third-party setup instead.
     let doh_status_desc = match &s.doh_status {
-        Some(st) if st.enabled => format!(
-            "Включён — серверы: {}. «Отключить» удалит DoH-настройки всех интерфейсов",
-            st.servers.join(", ")
-        ),
-        Some(_) => "Выключен — системный DoH не настроен; проверка диагностики предупреждает".to_string(),
         None => "Состояние не определено — перезапустите приложение".to_string(),
+        Some(st) if !st.enabled => {
+            "Выключен — системный DoH не настроен; проверка диагностики предупреждает".to_string()
+        }
+        Some(st) => match st.provider {
+            doh::Detected::Ours(installed) if installed.name == selected.name => format!(
+                "Включён — провайдер: {} (серверы: {}). В Параметрах Windows: «Включено (автоматический шаблон)»",
+                installed.name,
+                st.servers.join(", ")
+            ),
+            doh::Detected::Ours(installed) => format!(
+                "Включён — провайдер: {} (серверы: {}). Выбран {} — «Сменить провайдера» заменит один на другой",
+                installed.name,
+                st.servers.join(", "),
+                selected.name
+            ),
+            doh::Detected::Other => format!(
+                "Включён — DoH стороннего провайдера (серверы: {}), не из предлагаемых нами ({}). «Сменить провайдера» заменит его на выбранный",
+                st.servers.join(", "),
+                doh::LABELS.join(", ")
+            ),
+            doh::Detected::None => "DoH не включён".to_string(),
+        },
     };
-    let doh_action_btn =
-        Button::new(if doh_enabled { "Отключить DoH" } else { "Включить DoH" })
-            .tone(if doh_enabled {
-                ButtonTone::Danger
-            } else {
-                ButtonTone::Primary
-            })
-            .size(ButtonSize::Small)
-            .key("doh-toggle")
-            .help("Откроет окно подтверждения со списком того, что будет сделано")
-            .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
-                s.pending_doh =
-                    Some(if doh_enabled { DohAction::Disable } else { DohAction::Enable });
-                tx.instant();
-            })
-            .build(p);
+
+    // Button matrix: nothing installed → «Включить DoH» for the selection;
+    // installed → «Отключить DoH» always, plus «Сменить провайдера» when the
+    // selection differs from the installed provider (or it's third-party).
+    let need_switch = match detected {
+        doh::Detected::None => false,
+        doh::Detected::Other => true,
+        doh::Detected::Ours(installed) => installed.name != selected.name,
+    };
+    let mut doh_buttons: Vec<El> = Vec::new();
+    if doh_enabled {
+        doh_buttons.push(
+            Button::new("Отключить DoH")
+                .tone(ButtonTone::Danger)
+                .size(ButtonSize::Small)
+                .key("doh-disable")
+                .help("Откроет окно подтверждения со списком того, что будет сделано")
+                .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+                    s.pending_doh = Some(DohAction::Disable);
+                    tx.instant();
+                })
+                .build(p),
+        );
+        if need_switch {
+            doh_buttons.push(
+                Button::new("Сменить провайдера")
+                    .tone(ButtonTone::Primary)
+                    .size(ButtonSize::Small)
+                    .key("doh-switch")
+                    .help(format!(
+                        "Заменит установленный DoH на {} — откроется окно подтверждения",
+                        selected.name
+                    ))
+                    .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+                        s.pending_doh = Some(DohAction::Switch);
+                        tx.instant();
+                    })
+                    .build(p),
+            );
+        }
+    } else {
+        doh_buttons.push(
+            Button::new("Включить DoH")
+                .tone(ButtonTone::Primary)
+                .size(ButtonSize::Small)
+                .key("doh-enable")
+                .help("Откроет окно подтверждения со списком того, что будет сделано")
+                .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+                    s.pending_doh = Some(DohAction::Enable);
+                    tx.instant();
+                })
+                .build(p),
+        );
+    }
+    let doh_actions = row()
+        .key("doh-actions")
+        .gap(8.0)
+        .center_y()
+        .children(doh_buttons);
 
     let doh_section = SettingsSection::new("doh", "Безопасный DNS (DoH)")
         .row(
@@ -428,7 +498,7 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
         .row(
             SettingsRow::new("doh-status-row", "Системный DoH")
                 .description(doh_status_desc)
-                .control(doh_action_btn)
+                .control(doh_actions)
                 .build(p),
         );
 
@@ -1631,7 +1701,7 @@ pub fn mount_doh_modal(s: &AppState, p: Paint, layer: &mut Vec<El>) {
                 "Будет выполнено:\n\
                  1. Зарегистрирован DoH-шаблон провайдера: {} → {} (netsh dns add encryption).\n\
                  2. DNS-серверы активных физических интерфейсов заменены на адреса провайдера — без этого Windows не пойдёт через DoH.\n\
-                 3. Для каждого интерфейса выставлен DohFlags=1 в реестре (Dnscache\\InterfaceSpecificParameters\\…\\DohInterfaceSettings) — этот флаг не ставят ни netsh, ни PowerShell-cmdlets; без него Windows не включает шифрование.\n\
+                 3. Для каждого интерфейса выставлен DohFlags=1 в реестре (Dnscache\\InterfaceSpecificParameters\\…\\DohInterfaceSettings) — этот флаг не ставят ни netsh, ни PowerShell-cmdlets; без него Windows не включает шифрование. В Параметрах Windows → Сеть → DNS интерфейса состояние «DNS по протоколу HTTPS» станет «Включено (автоматический шаблон)».\n\
                  4. Кэш DNS сброшен (ipconfig /flushdns).\n\
                  \n\
                  Существующие DoH-настройки других серверов не меняются. Вернуть автоматические (DHCP) DNS-серверы можно в Параметрах Windows → Сеть и интернет → DNS интерфейса.\n\
@@ -1656,6 +1726,30 @@ pub fn mount_doh_modal(s: &AppState, p: Paint, layer: &mut Vec<El>) {
                 .to_string(),
             ButtonTone::Danger,
         ),
+        DohAction::Switch => {
+            // What's installed now — named in the title and step 1.
+            let installed = match s.doh_status.as_ref().map(|st| st.provider) {
+                Some(doh::Detected::Ours(p)) => p.name.to_string(),
+                Some(doh::Detected::Other) => "стороннего провайдера".to_string(),
+                _ => "текущих настроек".to_string(),
+            };
+            (
+                format!("Сменить провайдера DoH — {} → {}", installed, provider.name),
+                format!(
+                    "Будет выполнено:\n\
+                     1. Текущие DoH-настройки удалены ({}): ключи DohInterfaceSettings\\Doh и Doh6 с DohFlags > 0 + зарегистрированные шаблоны шифрования.\n\
+                     2. Включён DoH для {}: зарегистрирован шаблон {} → {}, DNS-серверы активных физических интерфейсов заменены на адреса провайдера, для каждого интерфейса выставлен DohFlags=1 (в Параметрах Windows — «Включено (автоматический шаблон)»), кэш DNS сброшен.\n\
+                     \n\
+                     Требуются права администратора.",
+                    installed,
+                    provider.name,
+                    provider.v4.iter().chain(provider.v6.iter()).copied()
+                        .collect::<Vec<_>>().join(", "),
+                    provider.template
+                ),
+                ButtonTone::Primary,
+            )
+        }
     };
 
     let mut description = description;
@@ -1685,6 +1779,10 @@ pub fn mount_doh_modal(s: &AppState, p: Paint, layer: &mut Vec<El>) {
                     doh::enable(&provider)
                 }
                 DohAction::Disable => doh::disable(),
+                DohAction::Switch => {
+                    let provider = doh::PROVIDERS[s.doh_provider.min(doh::PROVIDERS.len() - 1)];
+                    doh::switch(&provider)
+                }
             };
             match result {
                 Ok(msg) => {

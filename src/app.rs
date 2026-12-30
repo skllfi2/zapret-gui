@@ -221,6 +221,9 @@ pub enum DohAction {
     /// Delete every DohInterfaceSettings key with DohFlags > 0 + unregister
     /// the templates (DNS server assignment untouched).
     Disable,
+    /// Remove the current DoH configuration (another catalog provider or a
+    /// third-party one) and enable the selected provider in its place.
+    Switch,
 }
 
 /// Main application state
@@ -503,8 +506,20 @@ impl AppState {
         state.check_service_status();
 
         // DoH state (read-only registry scan — the Settings row and the
-        // diagnostics advice both read the cache)
+        // diagnostics advice both read the cache). Auto-detection: when a
+        // catalog provider is already installed, the Settings segment opens
+        // on THAT provider (the status line then offers «Отключить», and
+        // picking another one reveals «Сменить провайдера»).
         state.refresh_doh_status();
+        if let Some(crate::doh::Status {
+            provider: crate::doh::Detected::Ours(p),
+            ..
+        }) = state.doh_status.as_ref()
+        {
+            if let Some(idx) = crate::doh::PROVIDERS.iter().position(|x| x.name == p.name) {
+                state.doh_provider = idx;
+            }
+        }
 
         // Zapret runtime settings (the original's utils\*.enabled files) and the
         // strategy list parsed from the root's *.bat files; preselect whatever

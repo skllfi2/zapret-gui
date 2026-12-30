@@ -85,6 +85,44 @@ impl DohEntry {
     }
 }
 
+/// Which catalog provider (if any) the enabled DoH servers belong to — the
+/// auto-detection behind the Settings status line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Detected {
+    /// Nothing is enabled.
+    #[default]
+    None,
+    /// The enabled servers include a catalog provider's addresses; the
+    /// provider with the most matches wins (a mixed setup still names its
+    /// dominant provider).
+    Ours(&'static Provider),
+    /// DoH is enabled, but none of the servers belong to the catalog.
+    Other,
+}
+
+/// Match enabled server IPs against the catalog (pure; unit-tested).
+pub fn detect_provider(servers: &[String]) -> Detected {
+    if servers.is_empty() {
+        return Detected::None;
+    }
+    let mut best: Option<(usize, &'static Provider)> = None;
+    for provider in PROVIDERS.iter() {
+        let mut hits = 0usize;
+        for ip in provider.v4.iter().chain(provider.v6.iter()) {
+            if servers.iter().any(|s| s == ip) {
+                hits += 1;
+            }
+        }
+        if hits > 0 && best.map(|(b, _)| hits > b).unwrap_or(true) {
+            best = Some((hits, provider));
+        }
+    }
+    match best {
+        Some((_, provider)) => Detected::Ours(provider),
+        None => Detected::Other,
+    }
+}
+
 /// Current system DoH state — the same signal the diagnostics check reads.
 #[derive(Debug, Clone, Default)]
 pub struct Status {
@@ -92,6 +130,8 @@ pub struct Status {
     pub enabled: bool,
     /// The enabled resolver IPs (unique, for the status line).
     pub servers: Vec<String>,
+    /// Which catalog provider the enabled servers belong to (auto-detection).
+    pub provider: Detected,
 }
 
 /// Scan `InterfaceSpecificParameters` for DohFlags values (read-only).
@@ -121,7 +161,8 @@ pub fn status_from_reg_dump(dump: &str) -> Status {
             }
         }
     }
-    Status { enabled, servers }
+    let provider = detect_provider(&servers);
+    Status { enabled, servers, provider }
 }
 
 /// All DohFlags values under DohInterfaceSettings (any value, for inspection).
@@ -378,8 +419,28 @@ fn set_doh_flags(iface: &NetInterface, family: &str, ip: &str) -> Result<(), Str
 
 /// Disable DoH everywhere: delete every DohInterfaceSettings\Doh[6] key with
 /// DohFlags > 0 and unregister the templates. The interface DNS assignment is
-/// NOT touched (the modal says so). Returns a summary for the toast.
+/// NOT touched (the modal says so). Returns a summary for the toast; an error
+/// when nothing is enabled or nothing could be deleted (no elevation).
 pub fn disable() -> Result<String, String> {
+    match remove_all()? {
+        Some(msg) => Ok(msg),
+        None => Err("DoH не включён — отключать нечего".to_string()),
+    }
+}
+
+/// Replace the current DoH configuration with `provider`: remove whatever is
+/// enabled now (a third-party setup, another catalog provider, or nothing),
+/// then run the full [`enable`] recipe for the selected one. A real failure
+/// while removing (no elevation, …) aborts before the switch starts.
+pub fn switch(provider: &Provider) -> Result<String, String> {
+    remove_all()?;
+    enable(provider)
+}
+
+/// Delete every enabled DoH key + its templates. `Ok(None)` = nothing was
+/// enabled; `Ok(Some(summary))` = removed; `Err` = a real failure (access
+/// denied — reporting success then would be a lie).
+fn remove_all() -> Result<Option<String>, String> {
     let dump = crate::console::run_hidden(
         "reg",
         &[
@@ -392,7 +453,7 @@ pub fn disable() -> Result<String, String> {
     let entries = doh_entries_from_reg_dump(&dump);
     let active: Vec<&DohEntry> = entries.iter().filter(|e| e.flags > 0).collect();
     if active.is_empty() {
-        return Err("DoH не включён — отключать нечего".to_string());
+        return Ok(None);
     }
 
     let mut deleted = 0usize;
@@ -432,7 +493,7 @@ pub fn disable() -> Result<String, String> {
         msg.push_str("; не удалены — ");
         msg.push_str(&failed.join("; "));
     }
-    Ok(msg)
+    Ok(Some(msg))
 }
 
 #[cfg(test)]
@@ -458,6 +519,53 @@ HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpec
         let status = status_from_reg_dump(SAMPLE_DUMP);
         assert!(status.enabled);
         assert_eq!(status.servers, vec!["149.112.112.112", "9.9.9.9"]);
+        // The sample's servers are Quad9's — auto-detection must name it.
+        match status.provider {
+            Detected::Ours(p) => assert_eq!(p.name, "Quad9"),
+            other => panic!("expected Quad9, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn detect_provider_names_the_catalog_match() {
+        let quad9 = vec![
+            "9.9.9.9".to_string(),
+            "149.112.112.112".to_string(),
+            "2620:fe::fe".to_string(),
+        ];
+        match detect_provider(&quad9) {
+            Detected::Ours(p) => assert_eq!(p.name, "Quad9"),
+            other => panic!("{:?}", other),
+        }
+        let adguard = vec!["94.140.14.14".to_string()];
+        match detect_provider(&adguard) {
+            Detected::Ours(p) => assert_eq!(p.name, "AdGuard"),
+            other => panic!("{:?}", other),
+        }
+    }
+
+    #[test]
+    fn detect_provider_most_hits_wins_ties_go_to_catalog_order() {
+        // One Cloudflare hit + one Google hit: tie → the earlier catalog
+        // entry (Cloudflare) wins deterministically.
+        let mixed = vec!["1.1.1.1".to_string(), "8.8.8.8".to_string()];
+        match detect_provider(&mixed) {
+            Detected::Ours(p) => assert_eq!(p.name, "Cloudflare"),
+            other => panic!("{:?}", other),
+        }
+        // Two Google hits beat one Cloudflare hit.
+        let skewed = vec!["1.1.1.1".to_string(), "8.8.8.8".to_string(), "8.8.4.4".to_string()];
+        match detect_provider(&skewed) {
+            Detected::Ours(p) => assert_eq!(p.name, "Google"),
+            other => panic!("{:?}", other),
+        }
+    }
+
+    #[test]
+    fn detect_provider_unknown_or_empty() {
+        let unknown = vec!["192.168.1.1".to_string(), "2620:fe::99".to_string()];
+        assert_eq!(detect_provider(&unknown), Detected::Other);
+        assert_eq!(detect_provider(&[]), Detected::None);
     }
 
     #[test]
