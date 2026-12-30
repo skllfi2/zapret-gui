@@ -764,6 +764,20 @@ fn build_active_fakes_section(s: &AppState, p: Paint, layer: &mut Vec<El>) -> El
         .map(|name| PickerOption::new(name.clone(), name.clone()))
         .collect();
 
+    // The Inline listbox caps at 360 px and the long .bin names
+    // ("tls_clienthello_www_google_com_3.bin" — 36 chars) got clipped there.
+    // Measure the longest label in its own type — the same call the design
+    // layer uses for its label columns — and size the listbox to it exactly:
+    // wide enough for the full name, no wider (a per-character estimate came
+    // out visibly too wide). Chrome: row padding + gap + check column + list
+    // padding + a hair of shaping safety.
+    let row_title_style = p.row_title();
+    let mut widest = 0.0f32;
+    for o in &options {
+        widest = widest.max(rune::text::measure(&o.label, &[], row_title_style, None).0);
+    }
+    let list_min_w = (widest + 56.0).clamp(200.0, 760.0);
+
     let fake_row = |key: &'static str, title: &'static str, discord: bool, current: Option<&str>, picker_state: &anomaly_rune_ui::PickerState, p: Paint, layer: &mut Vec<El>| -> El {
         let description = match current {
             Some(name) => format!("Текущий: {} — выберите другой файл, чтобы заменить", name),
@@ -777,6 +791,7 @@ fn build_active_fakes_section(s: &AppState, p: Paint, layer: &mut Vec<El>) -> El
             move |s: &mut AppState| if discord { &mut s.discord_fake_picker } else { &mut s.game_fake_picker },
         )
         .style(anomaly_rune_ui::PickerStyle::Inline)
+        .min_width(list_min_w)
         .label(title)
         .placeholder(if options.is_empty() { "Нет .bin в bin/" } else { "Заменить на..." })
         .on_choose(move |s: &mut AppState, id: &str, tx: &mut Tx| {
