@@ -27,7 +27,7 @@ use crate::zapret::settings::{
 use crate::zapret::strategy::{Substitutions, list_strategies};
 use crate::zapret::{ProcessAdapter, ServiceAdapter, Strategy};
 use crate::config::{UserLists, UserSettings};
-use crate::diagnostics::Diagnostics;
+use crate::diagnostics::{Diagnostics, DiagnosticsReport};
 use crate::updater::{
     BinaryUpdater, ProgramUpdateStatus, ProgramUpdater, UpdateCheckStatus, BinaryUpdateInfo,
     StagedUpdate, is_owned_install,
@@ -227,6 +227,12 @@ pub struct AppState {
     pub list_exclude: String,
     pub ipset_all: String,
     pub diagnostics_output: String,
+    /// The structured report behind `diagnostics_output`: the view renders the
+    /// summary + one row per check from it, and the raw text dump lives in a
+    /// collapsed disclosure instead of filling the page.
+    pub diagnostics_report: Option<DiagnosticsReport>,
+    /// Fold state for the raw diagnostics output disclosure (session-only).
+    pub diag_raw_open: bool,
     // P0: Filters (the original's game filter is mode-based: disabled/tcp/udp/all
     // + TCP/UDP port ranges, persisted in utils\game_filter.enabled)
     pub game_filter: GameFilterSettings,
@@ -600,6 +606,9 @@ impl AppState {
         let report = Diagnostics::run_full_diagnostics();
 
         self.diagnostics_output = report.detailed_report();
+        // Keep the structured report for the summary + per-check rows; the raw
+        // text above stays available in the collapsed disclosure.
+        self.diagnostics_report = Some(report.clone());
         self.log(report.summary());
         self.set_loading(false, "");
 

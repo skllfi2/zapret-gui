@@ -683,10 +683,13 @@ impl Diagnostics {
             .map_err(|e| DiagnosticsError::Spawn(e))?;
 
         if output.status.success() {
-            Ok(String::from_utf8_lossy(&output.stdout).to_string())
+            // The console tools write in the OEM code page (CP866 on Russian
+            // Windows) — decode through console::decode_output, not lossy
+            // UTF-8, or every Cyrillic character came out as .
+            Ok(crate::console::decode_output(&output.stdout))
         } else {
             Err(DiagnosticsError::CommandFailed(
-                String::from_utf8_lossy(&output.stderr).to_string(),
+                crate::console::decode_output(&output.stderr),
             ))
         }
     }

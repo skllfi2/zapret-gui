@@ -28,6 +28,7 @@ rune-update = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a3
 # Windows API bindings
 windows = { version = "0.101", features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_System_Services",
     "Win32_System_Threading",
     "Win32_Security",

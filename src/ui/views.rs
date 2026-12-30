@@ -967,20 +967,79 @@ pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme) ->
         })
         .build(p);
 
-    let diagnostics_display = col()
-        .key("diagnostics-display")
-        .w_full()
-        .grow(1.0)
-        .fill(t.bg)
-        .radius(6.0)
-        .px(12.0)
-        .py(8.0)
-        .child(
-            text(&s.diagnostics_output)
-                .font(type_::BODY)
-                .color(t.text)
-                .wrap()
-        );
+    // Results after a run: one summary row + one row per check with a colored
+    // status pill — the summary information, replacing the old wall-of-text
+    // dump. Failures and warnings stand out by tone alone.
+    let results = s.diagnostics_report.as_ref().map(|report| {
+        let total_ms: u128 = report.checks.iter().map(|c| c.duration_ms).sum();
+        let (status, tone) = if report.failed_checks > 0 {
+            (format!("провалено {}", report.failed_checks), Tone::Danger)
+        } else if report.warned_checks > 0 {
+            (format!("предупреждений {}", report.warned_checks), Tone::Warning)
+        } else {
+            ("все пройдены".to_string(), Tone::Success)
+        };
+        let mut section = SettingsSection::new("diag-results", "Итоги диагностики")
+            .row(
+                SettingsRow::new("diag-summary", "Результат")
+                    .description(format!(
+                        "Пройдено {} из {} проверок · суммарно {} мс",
+                        report.passed_checks, report.total_checks, total_ms
+                    ))
+                    .status(status, tone)
+                    .build(p),
+            );
+        for (i, check) in report.checks.iter().enumerate() {
+            let (label, ctone) = if !check.success {
+                ("провалена", Tone::Danger)
+            } else if check.warn {
+                ("предупреждение", Tone::Warning)
+            } else {
+                ("пройдена", Tone::Success)
+            };
+            section = section.row(
+                SettingsRow::new(format!("diag-check-{}", i), check.name.clone())
+                    .description(format!("{} · {} мс", check.command, check.duration_ms))
+                    .status(label, ctone)
+                    .build(p),
+            );
+        }
+        section.build(p)
+    });
+
+    // The raw detailed report — folded behind a disclosure (it used to be the
+    // whole page); the box keeps its scroll, the fold keeps the page short.
+    let raw = s.diagnostics_report.as_ref().map(|report| {
+        SettingsDisclosure::new("diag-raw-fold", "Подробный вывод", s.diag_raw_open)
+            .icon(&icons::CODE_LINES)
+            .summary(format!("{} проверок", report.total_checks))
+            .on_toggle(|s: &mut AppState| s.diag_raw_open = !s.diag_raw_open)
+            .row(
+                col()
+                    .key("diag-raw-row")
+                    .w_full()
+                    .px(16.0)
+                    .py(10.0)
+                    .child(
+                        col()
+                            .key("diagnostics-display")
+                            .w_full()
+                            .h(320.0)
+                            .fill(t.bg)
+                            .radius(6.0)
+                            .px(12.0)
+                            .py(8.0)
+                            .scroll(ScrollSpec::default())
+                            .child(
+                                text(&s.diagnostics_output)
+                                    .font(type_::BODY)
+                                    .color(t.text)
+                                    .wrap(),
+                            ),
+                    ),
+            )
+            .build(p)
+    });
 
     let diagnostics_section = SettingsSection::new("diagnostics", "Системные проверки")
         .row(
@@ -995,7 +1054,8 @@ pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme) ->
         .child(build_error_message(s, p, t))
         .child(diagnostics_section.build(p))
         .child(run_diagnostics_btn)
-        .child(diagnostics_display)
+        .children(results)
+        .children(raw)
         // The strategy test battery lives here too (moved from «Стратегии»):
         // system checks and strategy batteries are one «проверки» concern, and
         // the page is named for both («Диагностика и тесты»).
