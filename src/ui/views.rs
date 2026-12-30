@@ -76,7 +76,11 @@ pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El 
         .tone(if s.service_installed { ButtonTone::Neutral } else { ButtonTone::Primary })
         .icon(&icons::DOWNLOAD)
         .key("install-service")
-        .help("Установить службу zapret для автоматического обхода блокировок")
+        .help(if s.service_installed {
+            "Пересоздать службу zapret с командной строкой выбранной стратегии («Стратегии») — так выбор стратегии применяется к службе"
+        } else {
+            "Установить службу zapret с командной строкой выбранной стратегии («Стратегии») — автоматический обход при запуске системы"
+        })
         .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
             match s.install_service() {
                 Ok(_) => { s.toasts.push(Toast::success("Служба установлена"), tx); }
@@ -150,8 +154,20 @@ pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El 
             // The strategy the service runs: the one recorded in its registry
             // key (written on install / strategy start). The «Стратегии» page
             // owns selection + manual runs; this is just what the service uses.
+            // When the picker holds a different strategy, say so — reinstalling
+            // the service (binPath carries the strategy's command line) is how
+            // a selection reaches the service.
             SettingsRow::new("service-strategy", "Стратегия службы")
-                .description(s.active_strategy.as_deref().unwrap_or("Не задана — установите службу с выбранной стратегией"))
+                .description(match (s.active_strategy.as_deref(), s.selected_strategy.as_deref()) {
+                    (Some(a), Some(sel)) if a != sel => {
+                        format!("{} · выбрана другая: {} — «Переустановить службу» применит её", a, sel)
+                    }
+                    (Some(a), _) => a.to_string(),
+                    (None, Some(sel)) => {
+                        format!("Не задана — «Установить службу» применит выбранную: {}", sel)
+                    }
+                    (None, None) => "Не задана — установите службу с выбранной стратегией".to_string(),
+                })
                 .build(p),
         )
         .row(
@@ -187,11 +203,11 @@ pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El 
 /// in the zapret root as a selectable row (the original numbers them and parses the
 /// chosen file's winws2 command line), then run/stop for the selection.
 pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
-    let start_selected_btn = Button::new("Запустить выбранную")
+    let start_selected_btn = Button::new("Запустить вручную")
         .tone(ButtonTone::Primary)
         .key("start-strategy")
         .disabled(s.selected_strategy.is_none())
-        .help("Запустить выбранную стратегию (её реальную командную строку winws2)")
+        .help("Прямой запуск winws2 выбранной стратегии дочерним процессом приложения — мимо службы; выбор записывается в реестр. Чтобы служба работала по новой стратегии, переустановите её на странице «Служба»")
         .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
             if let Some(name) = s.selected_strategy.clone() {
                 match s.start_strategy(&name) {
@@ -207,6 +223,7 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
         .tone(ButtonTone::Danger)
         .key("stop-strategy")
         .disabled(s.active_strategy.is_none())
+        .help("Остановить вручную запущенную стратегию (winws2 — дочерний процесс); служба не затрагивается")
         .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
             match s.stop_strategy() {
                 Ok(_) => { s.toasts.push(Toast::success("Стратегия остановлена"), tx); }
@@ -353,10 +370,8 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
         .child(search)
         .child(picker)
         .children(selected_details)
-        // The test panel sits between the selection and the run buttons — the
-        // "выбрал → протестировал → запустил" flow lives on one page (the UI
-        // audit moved it out of Settings).
-        .child(build_strategy_tests_panel(s, p, t))
+        // The strategy test battery moved to «Диагностика и тесты» — this page
+        // is selection + command inspection + manual quick runs.
         .child(
             row()
                 .gap(12.0)
@@ -856,7 +871,7 @@ fn build_strategy_tests_panel(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
         .help("Прогнать тесты по конфигурациям (несколько минут; отмена доступна)")
         .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
             // Refusals (no admin rights, no configs) surface as a toast right
-            // where the user clicked — the settings page's error callout sits
+            // where the user clicked — the diagnostics page's error callout sits
             // at the top of the scroll, out of sight from the panel.
             if let Err(e) = s.start_strategy_tests() {
                 s.toasts
@@ -981,6 +996,10 @@ pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme) ->
         .child(diagnostics_section.build(p))
         .child(run_diagnostics_btn)
         .child(diagnostics_display)
+        // The strategy test battery lives here too (moved from «Стратегии»):
+        // system checks and strategy batteries are one «проверки» concern, and
+        // the page is named for both («Диагностика и тесты»).
+        .child(build_strategy_tests_panel(s, p, t))
 }
 
 /// Build binary updates section
@@ -1234,7 +1253,7 @@ pub fn mount_command_palette(s: &AppState, p: Paint, layer: &mut Vec<El>) {
         PaletteItem::new("section-service", "Служба", "Разделы"),
         PaletteItem::new("section-strategies", "Стратегии", "Разделы"),
         PaletteItem::new("section-settings", "Настройки", "Разделы"),
-        PaletteItem::new("section-diagnostics", "Диагностика", "Разделы"),
+        PaletteItem::new("section-diagnostics", "Диагностика и тесты", "Разделы"),
         PaletteItem::new("section-about", "О программе", "Разделы"),
         // Commands
         PaletteItem::new("cmd-refresh", "Обновить статусы", "Команды"),
@@ -1361,6 +1380,12 @@ pub fn build_about_section(s: &AppState, p: Paint) -> El {
             .build(p)
     };
     let links_section = SettingsSection::new("links", "Проекты и ссылки")
+        .row(link_row(
+            "link-project",
+            "Zapret GUI — репозиторий проекта",
+            "Исходники, релизы и обновления этой оболочки — github.com/skllfi2/zapret-gui",
+            "https://github.com/skllfi2/zapret-gui",
+        ))
         .row(link_row(
             "link-zapret",
             "Zapret — оригинальный проект",
@@ -1628,14 +1653,14 @@ pub fn build_settings_shell(s: &AppState, p: Paint, t: rune::tok::Theme, layer: 
             nav_item(s, p, Section::Service, "nav-service", &icons::SERVER, "Служба", None),
             nav_item(s, p, Section::Strategies, "nav-strategies", &icons::GLOBE, "Стратегии", None),
             nav_item(s, p, Section::Settings, "nav-settings", &icons::SLIDERS, "Настройки", None),
-            nav_item(s, p, Section::Diagnostics, "nav-diagnostics", &icons::MAGNIFYING_GLASS, "Диагностика", None),
+            nav_item(s, p, Section::Diagnostics, "nav-diagnostics", &icons::MAGNIFYING_GLASS, "Диагностика и тесты", None),
             nav_item(s, p, Section::About, "nav-about", &icons::INFO, "О программе", None),
         ]
     } else {
         vec![
             nav_item(s, p, Section::Service, "nav-service", &icons::SERVER, "Служба", service_trailing),
             nav_item(s, p, Section::Strategies, "nav-strategies", &icons::GLOBE, "Стратегии", None),
-            nav_item(s, p, Section::Diagnostics, "nav-diagnostics", &icons::MAGNIFYING_GLASS, "Диагностика", None),
+            nav_item(s, p, Section::Diagnostics, "nav-diagnostics", &icons::MAGNIFYING_GLASS, "Диагностика и тесты", None),
         ]
     };
 
@@ -1662,7 +1687,7 @@ pub fn build_settings_shell(s: &AppState, p: Paint, t: rune::tok::Theme, layer: 
         Section::Service => "Служба",
         Section::Strategies => "Стратегии обхода",
         Section::Settings => "Настройки",
-        Section::Diagnostics => "Диагностика",
+        Section::Diagnostics => "Диагностика и тесты",
         Section::About => "О программе",
     };
 
