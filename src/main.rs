@@ -4,7 +4,7 @@ use rune::{AppSpec, App, Cx, El, ColorScheme, Titlebar, Tx, col};
 use rune::tok;
 use anomaly_rune_ui::{Paint, DensityProfile, ToastOverlay};
 use zapret_gui::ui::views;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Application version
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -16,10 +16,21 @@ pub const APP_NAME: &str = "Zapret GUI";
 /// `Cx`, so the size travels through this static. Zero until the first frame.
 static WINDOW_SIZE_BITS: AtomicU64 = AtomicU64::new(0);
 
+/// Whether the window was maximized in the last frame. A maximized window's
+/// size is the screen, not a preference: saving it makes every launch open
+/// fullscreen with the caption button reading "Maximize" (not "Restore"), so
+/// the window feels unresizable. `view` records the flag; [`save_window_size`]
+/// skips the save while it is set, keeping the last NORMAL size.
+static WINDOW_MAXIMIZED: AtomicBool = AtomicBool::new(false);
+
 /// Persist the window size on close: the user may have stretched the window,
 /// and the next launch restores it (the AppSpec size below). `view` stores the
-/// live size into [`WINDOW_SIZE_BITS`] every frame.
+/// live size into [`WINDOW_SIZE_BITS`] every frame. A maximized window keeps
+/// the previous normal size instead — see [`WINDOW_MAXIMIZED`].
 fn save_window_size(s: &mut AppState, _tx: &mut Tx) {
+    if WINDOW_MAXIMIZED.load(Ordering::Relaxed) {
+        return;
+    }
     let bits = WINDOW_SIZE_BITS.load(Ordering::Relaxed);
     if bits == 0 {
         return;
@@ -202,6 +213,9 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         ((win.0.to_bits() as u64) << 32) | win.1.to_bits() as u64,
         Ordering::Relaxed,
     );
+    // Maximized state: while the window is maximized its size IS the screen —
+    // save_window_size skips the write so the last NORMAL size survives.
+    WINDOW_MAXIMIZED.store(cx.is_maximized(), Ordering::Relaxed);
 
     // Titlebar band in OpenCode Desktop's style (44pt, bg_deep, WindowTitlebar):
     // Rune draws the caption buttons over its trailing edge; from_insets reserves
@@ -230,6 +244,7 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     views::mount_list_editor_modal(s, p, &mut layer);
     views::mount_strategy_picker_modal(s, p, &mut layer, win);
     views::mount_quick_fix_modal(s, p, &mut layer);
+    views::mount_doh_modal(s, p, &mut layer);
     views::mount_command_palette(s, p, &mut layer);
     ToastOverlay::new(&s.toasts, |s: &mut AppState| &mut s.toasts)
         .on_action(|_s: &mut AppState, _toast_id, _action_id, _tx| {

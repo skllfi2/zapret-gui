@@ -6,19 +6,18 @@
 //! anything executes. Fixes are strictly user-initiated — the diagnostics stay
 //! read-only on their own.
 //!
+//! Multi-service fixes (Killer, Intel, Check Point, SmartByte, VPN, Conflicting
+//! Bypasses) act on a SELECTION: [`discovered_services`] enumerates what the
+//! scan finds when the modal opens (all pre-checked) and [`apply_selection`]
+//! acts only on the checked ones.
+//!
 //! Checks whose fix is not a command (move the app off a Cyrillic/OneDrive path,
-//! configure DoH, refresh the binaries) have no fix here — their advice text
-//! already says what to do by hand.
+//! refresh the binaries) have no fix here — their advice text already says what
+//! to do by hand. DoH is the exception: it has a full two-way control in
+//! [`crate::doh`] (Settings page + its own confirmation modal), not a fixes.rs
+//! entry.
 
-use std::process::Command;
-
-/// CREATE_NO_WINDOW flag for suppressing console windows on Windows
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-/// Import CommandExt trait for creation_flags method on Windows
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
+use crate::console::run_hidden as run;
 
 /// A one-click fix for a diagnostics check.
 #[derive(Debug, Clone)]
@@ -32,6 +31,9 @@ pub struct QuickFix {
     /// Whether the commands need elevation (the modal warns when the app is
     /// not elevated).
     pub needs_admin: bool,
+    /// Whether this fix acts on a set of discovered services (the modal lists
+    /// them as checkboxes). True for the six multi-service checks below.
+    pub multi_service: bool,
 }
 
 /// The quick fix available for a check, if one exists.
@@ -59,27 +61,27 @@ pub fn available(check: &str) -> Option<QuickFix> {
         ),
         "Killer Services" => (
             "Отключить службы Killer",
-            "В системе будут найдены службы Killer и для каждой выполнено:\n  sc stop <служба>\n  sc config <служба> start= disabled\n\nСлужбы будут отключены (не удалены) — включить обратно можно через services.msc. Требуются права администратора.",
+            "Для отмеченных служб будет выполнено:\n  sc stop <служба>\n  sc config <служба> start= disabled\n\nСлужбы будут отключены (не удалены) — включить обратно можно через services.msc. Отметьте нужные службы в списке ниже. Требуются права администратора.",
             true,
         ),
         "Intel Connectivity" => (
             "Отключить службу Intel Connectivity",
-            "В системе будет найдена служба Intel Connectivity Network Service и для неё выполнено:\n  sc stop <служба>\n  sc config <служба> start= disabled\n\nСлужба будет отключена (не удалена) — включить обратно можно через services.msc. Требуются права администратора.",
+            "Для отмеченной службы будет выполнено:\n  sc stop <служба>\n  sc config <служба> start= disabled\n\nСлужба будет отключена (не удалена) — включить обратно можно через services.msc. Требуются права администратора.",
             true,
         ),
         "Check Point" => (
             "Отключить службы Check Point",
-            "В системе будут найдены службы Check Point (TracSrvWrapper, EPWD) и для каждой выполнено:\n  sc stop <служба>\n  sc config <служба> start= disabled\n\nСлужбы будут отключены (не удалены). Для полного удаления переустановите/удалите Check Point. Требуются права администратора.",
+            "Для отмеченных служб (TracSrvWrapper, EPWD) будет выполнено:\n  sc stop <служба>\n  sc config <служба> start= disabled\n\nСлужбы будут отключены (не удалены). Для полного удаления переустановите/удалите Check Point. Отметьте нужные службы в списке ниже. Требуются права администратора.",
             true,
         ),
         "SmartByte" => (
             "Отключить службу SmartByte",
-            "В системе будет найдена служба SmartByte и для неё выполнено:\n  sc stop <служба>\n  sc config <служба> start= disabled\n\nСлужба будет отключена (не удалена) — включить обратно можно через services.msc. Требуются права администратора.",
+            "Для отмеченной службы будет выполнено:\n  sc stop <служба>\n  sc config <служба> start= disabled\n\nСлужба будет отключена (не удалена) — включить обратно можно через services.msc. Требуются права администратора.",
             true,
         ),
         "VPN Services" => (
             "Остановить VPN-службы",
-            "В системе будут найдены VPN-службы и для каждой выполнено:\n  sc stop <служба>\n\nАктивные VPN-подключения будут разорваны. Службы не отключаются — запустить их снова можно вручную при необходимости. Требуются права администратора.",
+            "Для отмеченных служб будет выполнено:\n  sc stop <служба>\n\nАктивные VPN-подключения будут разорваны. Службы не отключаются — запустить их снова можно вручную при необходимости. Отметьте нужные службы в списке ниже. Требуются права администратора.",
             true,
         ),
         "WinDivert Conflict" => (
@@ -89,7 +91,7 @@ pub fn available(check: &str) -> Option<QuickFix> {
         ),
         "Conflicting Bypasses" => (
             "Удалить конфликтующие службы обходов",
-            "Будут найдены службы GoodbyeDPI, discordfix_zapret, winws1, winws2 и для каждой выполнено:\n  net stop <служба>\n  sc delete <служба>\n\nСлужбы будут удалены из системы (вернуть их можно только переустановкой соответствующих программ). Требуются права администратора.",
+            "Для отмеченных служб (GoodbyeDPI, discordfix_zapret, winws1, winws2) будет выполнено:\n  net stop <служба>\n  sc delete <служба>\n\nСлужбы будут удалены из системы (вернуть их можно только переустановкой соответствующих программ). Отметьте нужные службы в списке ниже. Требуются права администратора.",
             true,
         ),
         "Hosts File" => (
@@ -104,13 +106,75 @@ pub fn available(check: &str) -> Option<QuickFix> {
         title,
         explanation,
         needs_admin,
+        multi_service: is_multi_service(check),
     })
 }
 
-/// Apply the fix for a check. Returns a human-readable result description for
-/// the success toast; errors carry the command's own output (access denied,
-/// service-not-found, …) for the failure toast.
+/// The checks that act on a set of discovered services (checkbox list in the
+/// modal instead of a bare apply).
+pub fn is_multi_service(check: &str) -> bool {
+    matches!(
+        check,
+        "Killer Services"
+            | "Intel Connectivity"
+            | "Check Point"
+            | "SmartByte"
+            | "VPN Services"
+            | "Conflicting Bypasses"
+    )
+}
+
+/// The service names a multi-service fix would act on — the confirmation modal
+/// lists them as checkboxes (all pre-checked) so the user can deselect. Empty
+/// for single-command fixes: those act on one thing, nothing to choose.
+pub fn discovered_services(check: &str) -> Vec<String> {
+    match check {
+        "Killer Services" => service_names_for(&all_services(), &["killer"], false),
+        // The check matches blocks containing ALL three words — the fix must
+        // select the same service, so it matches all too (any would catch
+        // unrelated "...connectivity..." services).
+        "Intel Connectivity" => service_names_for(&all_services(), &["intel", "connectivity", "network"], true),
+        "Check Point" => service_names_for(&all_services(), &["tracsrvwrapper", "epwd"], false),
+        "SmartByte" => service_names_for(&all_services(), &["smartbyte"], false),
+        "VPN Services" => service_names_for(&all_services(), &["vpn", "happservice"], false),
+        "Conflicting Bypasses" => {
+            let mut found = Vec::new();
+            for svc in ["GoodbyeDPI", "discordfix_zapret", "winws1", "winws2"] {
+                if service_exists(svc) {
+                    found.push(svc.to_string());
+                }
+            }
+            found
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Apply a fix. Multi-service fixes act on exactly `selected` (the modal's
+/// checked services — an empty selection is an error, not "all"); single-command
+/// fixes ignore the selection. Returns a human-readable result for the success
+/// toast; errors carry the command's own output (access denied, …) for the
+/// failure toast.
+pub fn apply_selection(check: &str, selected: &[String]) -> Result<String, String> {
+    match check {
+        "Killer Services" => disable_selected(selected, "Killer"),
+        "Intel Connectivity" => disable_selected(selected, "Intel Connectivity"),
+        "Check Point" => disable_selected(selected, "Check Point"),
+        "SmartByte" => disable_selected(selected, "SmartByte"),
+        "VPN Services" => stop_selected(selected, "VPN"),
+        "Conflicting Bypasses" => delete_selected(selected),
+        _ => apply_single(check),
+    }
+}
+
+/// Apply the fix for a check with its full discovered service set (the
+/// no-modal path: CLI, tests, programmatic use).
 pub fn apply(check: &str) -> Result<String, String> {
+    apply_selection(check, &discovered_services(check))
+}
+
+/// The single-command fixes — everything that is not a service selection.
+fn apply_single(check: &str) -> Result<String, String> {
     match check {
         "TCP Timestamps" => {
             run("netsh", &["interface", "tcp", "set", "global", "timestamps=enabled"])?;
@@ -146,49 +210,27 @@ pub fn apply(check: &str) -> Result<String, String> {
             }
             Err(e) => Err(e),
         },
-        "Killer Services" => disable_matching(&["killer"], "Killer", false),
-        // The check matches blocks containing ALL three words — the fix must
-        // select the same service, so it matches all too (any would catch
-        // unrelated "...connectivity..." services).
-        "Intel Connectivity" => disable_matching(&["intel", "connectivity", "network"], "Intel Connectivity", true),
-        "Check Point" => disable_matching(&["tracsrvwrapper", "epwd"], "Check Point", false),
-        "SmartByte" => disable_matching(&["smartbyte"], "SmartByte", false),
-        "VPN Services" => stop_matching(&["vpn", "happservice"], "VPN"),
         "WinDivert Conflict" => {
             // An already-stopped service is fine — only the delete matters.
             let _ = run("net", &["stop", "WinDivert"]);
             run("sc", &["delete", "WinDivert"])?;
             Ok("Служба WinDivert остановлена и удалена".to_string())
         }
-        "Conflicting Bypasses" => {
-            let mut done = Vec::new();
-            for svc in ["GoodbyeDPI", "discordfix_zapret", "winws1", "winws2"] {
-                if service_exists(svc) {
-                    let _ = run("net", &["stop", svc]);
-                    run("sc", &["delete", svc])?;
-                    done.push(svc.to_string());
-                }
-            }
-            if done.is_empty() {
-                return Err("Конфликтующие службы не найдены — удалять нечего".to_string());
-            }
-            Ok(format!("Удалены службы: {}", done.join(", ")))
-        }
         "Hosts File" => fix_hosts(),
         other => Err(format!("Для проверки «{}» быстрого исправления нет", other)),
     }
 }
 
-/// Stop + disable every service whose `sc query` block matches the needles
-/// (`all`: every needle must appear in the block, else any one of them).
-fn disable_matching(needles: &[&str], label: &str, all: bool) -> Result<String, String> {
-    let dump = all_services();
-    let names = service_names_for(&dump, needles, all);
-    if names.is_empty() {
-        return Err(format!("Службы {} не найдены — отключать нечего", label));
+/// Stop + disable the SELECTED services (Killer/Intel/CheckPoint/SmartByte).
+fn disable_selected(services: &[String], label: &str) -> Result<String, String> {
+    if services.is_empty() {
+        return Err(format!(
+            "Службы {} не выбраны — отметьте нужные в списке",
+            label
+        ));
     }
     let mut failed = Vec::new();
-    for name in &names {
+    for name in services {
         let _ = run("sc", &["stop", name]); // already stopped is fine
         if let Err(e) = run("sc", &["config", name, "start=", "disabled"]) {
             failed.push(format!("{}: {}", name, e));
@@ -197,20 +239,24 @@ fn disable_matching(needles: &[&str], label: &str, all: bool) -> Result<String, 
     if !failed.is_empty() {
         return Err(failed.join("; "));
     }
-    Ok(format!("Службы остановлены и отключены: {}", names.join(", ")))
+    Ok(format!(
+        "Службы остановлены и отключены: {}",
+        services.join(", ")
+    ))
 }
 
-/// Stop every service whose `sc query` block matches any needle (VPN: the user
-/// may want the services back, so they are NOT disabled).
-fn stop_matching(needles: &[&str], label: &str) -> Result<String, String> {
-    let dump = all_services();
-    let names = service_names_for(&dump, needles, false);
-    if names.is_empty() {
-        return Err(format!("{}-службы не найдены — останавливать нечего", label));
+/// Stop only the SELECTED services (VPN: the user may want them back, so they
+/// are NOT disabled).
+fn stop_selected(services: &[String], label: &str) -> Result<String, String> {
+    if services.is_empty() {
+        return Err(format!(
+            "{}-службы не выбраны — отметьте нужные в списке",
+            label
+        ));
     }
     let mut stopped = Vec::new();
     let mut failed = Vec::new();
-    for name in &names {
+    for name in services {
         match run("sc", &["stop", name]) {
             Ok(_) => stopped.push(name.clone()),
             Err(e) => failed.push(format!("{}: {}", name, e)),
@@ -229,6 +275,20 @@ fn stop_matching(needles: &[&str], label: &str) -> Result<String, String> {
         msg.push_str(&failed.join("; "));
     }
     Ok(msg)
+}
+
+/// Delete the SELECTED bypass services (Conflicting Bypasses: stop + sc delete).
+fn delete_selected(services: &[String]) -> Result<String, String> {
+    if services.is_empty() {
+        return Err("Службы не выбраны — отметьте нужные в списке".to_string());
+    }
+    let mut done = Vec::new();
+    for svc in services {
+        let _ = run("net", &["stop", svc]);
+        run("sc", &["delete", svc])?;
+        done.push(svc.clone());
+    }
+    Ok(format!("Удалены службы: {}", done.join(", ")))
 }
 
 /// Comment out the active youtube.com/youtu.be lines in the hosts file. Other
@@ -269,6 +329,12 @@ fn service_exists(name: &str) -> bool {
     run("sc", &["query", name]).is_ok()
 }
 
+/// The SERVICE_NAME label is LOCALIZED on Russian Windows ("Имя_службы:") —
+/// sc.exe translates its own output. Block parsing must match both, or the
+/// dump yields zero services on a Russian system (the needles themselves are
+/// English words inside the service names, locale-independent).
+const SERVICE_NAME_LABELS: [&str; 2] = ["SERVICE_NAME:", "Имя_службы:"];
+
 /// Service names from an `sc query` dump whose block (SERVICE_NAME line plus
 /// everything up to the next SERVICE_NAME) contains all/any of the needles.
 /// `sc stop/config/delete` need the SERVICE_NAME value, not the display name —
@@ -278,7 +344,11 @@ fn service_names_for(dump: &str, needles: &[&str], all: bool) -> Vec<String> {
     let mut name: Option<String> = None;
     let mut block = String::new();
     for line in dump.lines() {
-        if let Some(rest) = line.trim_start().strip_prefix("SERVICE_NAME:") {
+        let trimmed = line.trim_start();
+        let rest = SERVICE_NAME_LABELS
+            .iter()
+            .find_map(|label| trimmed.strip_prefix(label));
+        if let Some(rest) = rest {
             if let Some(prev) = name.take() {
                 if block_matches(&block, needles, all) {
                     names.push(prev);
@@ -309,31 +379,120 @@ fn block_matches(block: &str, needles: &[&str], all: bool) -> bool {
     }
 }
 
-/// Run a command, decoding its output through the console decoder (the OEM code
-/// page on Russian Windows). `sc.exe` is famously unreliable with exit codes —
-/// a "[SC] … FAILED …" verdict in the output counts as failure even when the
-/// exit code says otherwise.
-fn run(program: &str, args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new(program);
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    let output = cmd
-        .args(args)
-        .output()
-        .map_err(|e| format!("Не удалось запустить {}: {}", program, e))?;
-    let stdout = crate::console::decode_output(&output.stdout);
-    let stderr = crate::console::decode_output(&output.stderr);
-    let failed = !output.status.success()
-        || stdout.contains("FAILED")
-        || stderr.contains("FAILED");
-    if failed {
-        let text = if !stdout.trim().is_empty() { stdout } else { stderr };
-        let text = text.trim();
-        return Err(if text.is_empty() {
-            format!("{} завершился с ошибкой", program)
-        } else {
-            text.to_string()
-        });
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SC_QUERY_DUMP: &str = "SERVICE_NAME: BFE
+        TYPE               : 20  WINNT_SHARE_MODE
+        STATE              : 4  RUNNING
+        DISPLAY_NAME       : Base Filtering Engine
+
+SERVICE_NAME: KillerService
+        TYPE               : 110  WINNT_SHARE_MODE
+        STATE              : 1  STOPPED
+        DISPLAY_NAME       : Killer Network Service
+
+SERVICE_NAME:vpnhelper
+        TYPE               : 20  WINNT_SHARE_MODE
+        STATE              : 4  RUNNING
+        DISPLAY_NAME       : VPN Helper
+
+SERVICE_NAME: IntelConnect
+        TYPE               : 110  WINNT_SHARE_MODE
+        STATE              : 4  RUNNING
+        DISPLAY_NAME       : Intel Connectivity Network Service
+";
+
+    #[test]
+    fn any_needle_matches_one_word_blocks() {
+        let names = service_names_for(SC_QUERY_DUMP, &["killer"], false);
+        assert_eq!(names, vec!["KillerService"]);
     }
-    Ok(stdout.trim().to_string())
+
+    #[test]
+    fn all_needles_need_every_word_in_the_block() {
+        let names = service_names_for(SC_QUERY_DUMP, &["intel", "connectivity", "network"], true);
+        assert_eq!(names, vec!["IntelConnect"]);
+        // "any" would ALSO catch the Killer block ("Killer Network Service"
+        // contains "network") — exactly why the Intel fix matches all three.
+        let any = service_names_for(SC_QUERY_DUMP, &["intel", "connectivity", "network"], false);
+        assert_eq!(any, vec!["KillerService", "IntelConnect"]);
+    }
+
+    #[test]
+    fn vpn_needles_match_name_or_display() {
+        let names = service_names_for(SC_QUERY_DUMP, &["vpn", "happservice"], false);
+        assert_eq!(names, vec!["vpnhelper"]);
+    }
+
+    /// Russian Windows localizes sc.exe's own labels ("Имя_службы:" instead of
+    /// "SERVICE_NAME:") — the real dump that broke service discovery once.
+    #[test]
+    fn russian_localized_labels_parse() {
+        const DUMP_RU: &str = "Имя_службы: AmneziaVPN-service
+Выводимое_имя: AmneziaVPN-service
+        Тип
+               : 10  WIN32_OWN_PROCESS
+        Состояние          : 4  RUNNING
+
+Имя_службы: BFE
+Выводимое_имя: Base Filtering Engine
+";
+        let names = service_names_for(DUMP_RU, &["vpn", "happservice"], false);
+        assert_eq!(names, vec!["AmneziaVPN-service"]);
+        // The BFE block must not leak into the VPN match.
+        let names = service_names_for(DUMP_RU, &["bfe"], false);
+        assert_eq!(names, vec!["BFE"]);
+    }
+
+    #[test]
+    fn empty_selection_is_an_error_not_all() {
+        let err = disable_selected(&[], "Killer").unwrap_err();
+        assert!(err.contains("не выбраны"));
+        let err = stop_selected(&[], "VPN").unwrap_err();
+        assert!(err.contains("не выбраны"));
+        let err = delete_selected(&[]).unwrap_err();
+        assert!(err.contains("не выбраны"));
+    }
+
+    #[test]
+    fn multi_service_flag_covers_exactly_the_six_checks() {
+        for check in [
+            "Killer Services",
+            "Intel Connectivity",
+            "Check Point",
+            "SmartByte",
+            "VPN Services",
+            "Conflicting Bypasses",
+        ] {
+            assert!(is_multi_service(check), "{} must be multi-service", check);
+            let fix = available(check).expect("fix exists");
+            assert!(fix.multi_service);
+        }
+        for check in ["TCP Timestamps", "Proxy", "Hosts File", "WinDivert Conflict"] {
+            assert!(!is_multi_service(check));
+        }
+        assert!(!is_multi_service("Secure DNS (DoH)"));
+    }
+
+    #[test]
+    fn unknown_check_has_no_fix() {
+        assert!(available("Nonexistent Check").is_none());
+    }
+
+    /// Debug aid (run with `cargo test -- --ignored --nocapture`): the real
+    /// `sc query` dump through the real decoder and block parser.
+    #[test]
+    #[ignore]
+    fn real_sc_query_pipeline() {
+        let dump = all_services();
+        println!("dump len: {}", dump.len());
+        println!("dump head: {:?}", &dump.chars().take(300).collect::<String>());
+        let vpn = service_names_for(&dump, &["vpn", "happservice"], false);
+        println!("vpn names: {:?}", vpn);
+        let killer = service_names_for(&dump, &["killer"], false);
+        println!("killer names: {:?}", killer);
+        assert!(!dump.is_empty(), "sc query returned nothing");
+    }
 }

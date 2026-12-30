@@ -212,6 +212,17 @@ pub enum EditingList {
     Ipset,
 }
 
+/// Which DoH change the confirmation modal is about to apply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DohAction {
+    /// Register the provider's templates + point the interfaces at it + set
+    /// DohFlags (the full enable recipe).
+    Enable,
+    /// Delete every DohInterfaceSettings key with DohFlags > 0 + unregister
+    /// the templates (DNS server assignment untouched).
+    Disable,
+}
+
 /// Main application state
 #[derive(Debug, Default)]
 pub struct AppState {
@@ -236,6 +247,23 @@ pub struct AppState {
     /// The quick fix awaiting confirmation in the modal (set by the «Быстрое
     /// исправление» button on a problem row; the modal applies or cancels it).
     pub pending_fix: Option<crate::fixes::QuickFix>,
+    /// The services checked in the quick-fix confirmation modal — filled when
+    /// the modal opens with every discovered service pre-checked (multi-service
+    /// fixes act on this selection only).
+    pub pending_fix_services: Vec<String>,
+    /// ALL services the quick-fix scan discovered (the modal renders the
+    /// checkboxes from this; unchecking moves a name out of
+    /// `pending_fix_services` but never out of this list — the rows must stay
+    /// on screen so the user can re-check them).
+    pub pending_fix_discovered: Vec<String>,
+    /// DoH provider index into `doh::PROVIDERS` (Settings page, session-only).
+    pub doh_provider: usize,
+    /// Cached system DoH state — scanned at startup and refreshed after each
+    /// enable/disable, so the Settings row tells the truth without a rescan
+    /// per frame.
+    pub doh_status: Option<crate::doh::Status>,
+    /// The DoH change awaiting confirmation in its modal (Some = modal open).
+    pub pending_doh: Option<DohAction>,
     /// Strategy chooser modal open state (session-only): «Выбрать стратегию»
     /// on the Strategies page opens it; a click on a list row selects the
     /// strategy and closes the modal.
@@ -474,6 +502,10 @@ impl AppState {
         // Check service status
         state.check_service_status();
 
+        // DoH state (read-only registry scan — the Settings row and the
+        // diagnostics advice both read the cache)
+        state.refresh_doh_status();
+
         // Zapret runtime settings (the original's utils\*.enabled files) and the
         // strategy list parsed from the root's *.bat files; preselect whatever
         // strategy the service registry reports.
@@ -626,6 +658,13 @@ impl AppState {
             ));
         }
         report.all_passed()
+    }
+
+    /// Rescan the system DoH state (a single read-only `reg query`, ~100 ms).
+    /// Called at startup and after every enable/disable so the Settings row and
+    /// the diagnostics advice stay truthful.
+    pub fn refresh_doh_status(&mut self) {
+        self.doh_status = Some(crate::doh::status());
     }
 
     /// Check if running with admin privileges

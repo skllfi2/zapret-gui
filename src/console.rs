@@ -7,6 +7,47 @@
 //! (the replacement diamonds the diagnostics page used to show). Decode order:
 //! UTF-8 first (modern tools, `chcp 65001` environments), then the system OEM
 //! code page via Win32 `MultiByteToWideChar`, then lossy as the last resort.
+//!
+//! The same module carries [`run_hidden`] — the one way the app runs a console
+//! tool: no console window, decoded output, and `sc.exe`'s exit-code lie caught
+//! (a "[SC] … FAILED …" verdict in the output counts as failure even when the
+//! exit code says otherwise).
+
+/// CREATE_NO_WINDOW: the fix/diagnostic commands must not flash console windows.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Run a console tool to completion with no window, decoding its output.
+/// `Err` carries the tool's own text (access denied, service-not-found, …) for
+/// the caller's toast; `Ok` the trimmed stdout.
+pub fn run_hidden(program: &str, args: &[&str]) -> Result<String, String> {
+    use std::process::Command;
+    #[cfg(windows)]
+    use std::os::windows::process::CommandExt;
+
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let output = cmd
+        .args(args)
+        .output()
+        .map_err(|e| format!("Не удалось запустить {}: {}", program, e))?;
+    let stdout = decode_output(&output.stdout);
+    let stderr = decode_output(&output.stderr);
+    let failed = !output.status.success()
+        || stdout.contains("FAILED")
+        || stderr.contains("FAILED");
+    if failed {
+        let text = if !stdout.trim().is_empty() { stdout } else { stderr };
+        let text = text.trim();
+        return Err(if text.is_empty() {
+            format!("{} завершился с ошибкой", program)
+        } else {
+            text.to_string()
+        });
+    }
+    Ok(stdout.trim().to_string())
+}
 
 /// Decode raw stdout/stderr bytes from a console tool into displayable text.
 pub fn decode_output(bytes: &[u8]) -> String {

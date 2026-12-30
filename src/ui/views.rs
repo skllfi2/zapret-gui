@@ -3,7 +3,8 @@
 //! This module contains all the view building functions separated from main.rs
 //! for better testability and maintainability.
 
-use crate::app::{AppState, Section, EditingList, open_url_in_browser, zapret_root};
+use crate::app::{AppState, Section, EditingList, DohAction, open_url_in_browser, zapret_root};
+use crate::doh;
 use crate::testing::TestKind;
 use crate::updater::{applicable_update_size, is_owned_install, ProgramUpdateStatus};
 use crate::zapret::settings::{GameFilterMode, YoutubeWsMode};
@@ -379,6 +380,58 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
                 .build(p),
         );
 
+    // Secure DNS (DoH): the diagnostics check warns when no interface has DoH
+    // enabled (DohFlags > 0); this section is its two-way control — provider
+    // pick plus the enable/disable confirmation modal. doh.rs carries the
+    // recipe (templates + interface DNS + the DohFlags the netsh/cmdlets miss).
+    let doh_enabled = s.doh_status.as_ref().map(|st| st.enabled).unwrap_or(false);
+    let doh_provider_idx = s.doh_provider.min(doh::PROVIDERS.len() - 1);
+    let doh_provider_segmented = Segmented::new("doh-provider", &doh::LABELS, Some(doh_provider_idx))
+        .on_pick(|s: &mut AppState, index, tx: &mut Tx| {
+            s.doh_provider = index;
+            tx.instant();
+        })
+        .build(p);
+
+    let doh_status_desc = match &s.doh_status {
+        Some(st) if st.enabled => format!(
+            "Включён — серверы: {}. «Отключить» удалит DoH-настройки всех интерфейсов",
+            st.servers.join(", ")
+        ),
+        Some(_) => "Выключен — системный DoH не настроен; проверка диагностики предупреждает".to_string(),
+        None => "Состояние не определено — перезапустите приложение".to_string(),
+    };
+    let doh_action_btn =
+        Button::new(if doh_enabled { "Отключить DoH" } else { "Включить DoH" })
+            .tone(if doh_enabled {
+                ButtonTone::Danger
+            } else {
+                ButtonTone::Primary
+            })
+            .size(ButtonSize::Small)
+            .key("doh-toggle")
+            .help("Откроет окно подтверждения со списком того, что будет сделано")
+            .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+                s.pending_doh =
+                    Some(if doh_enabled { DohAction::Disable } else { DohAction::Enable });
+                tx.instant();
+            })
+            .build(p);
+
+    let doh_section = SettingsSection::new("doh", "Безопасный DNS (DoH)")
+        .row(
+            SettingsRow::new("doh-provider-row", "Провайдер DoH")
+                .description("Какой DNS-сервер шифровать: его адреса станут DNS-серверами активных интерфейсов")
+                .control(doh_provider_segmented)
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("doh-status-row", "Системный DoH")
+                .description(doh_status_desc)
+                .control(doh_action_btn)
+                .build(p),
+        );
+
     // Program settings: theme + GUI self-update. The theme control moved here
     // from the sidebar foot; the choice persists through settings.dark_mode.
     let theme_segmented = Segmented::new(
@@ -621,6 +674,7 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
         .child(build_error_message(s, p, t))
         .child(program_section.build(p))
         .child(filters_section.build(p))
+        .child(doh_section.build(p))
         .child(build_binary_updates_section(s, p, t))
         .child(build_active_fakes_section(s, p, layer))
         .child(lists_disclosure)
@@ -943,16 +997,36 @@ pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme, wi
             let mut row = SettingsRow::new(format!("diag-problem-{}", i), check.name.clone())
                 .tag(StatusPill::new(label).tone(ctone).compact(true).build(p))
                 .description(advice);
-            // One-click fix behind a confirmation modal — only for checks with
-            // an automatable one; the by-hand checks (move the app, DoH,
-            // binaries) get no button, their advice is the instruction.
-            if let Some(fix) = crate::fixes::available(&check.name) {
+            // DoH has its own two-way control (Settings + dedicated modal); the
+            // problem row opens the enable side of it.
+            if check.name == "Secure DNS (DoH)" {
+                row = row.control(
+                    Button::new("Настроить DoH")
+                        .tone(ButtonTone::Neutral)
+                        .size(ButtonSize::Small)
+                        .key(format!("doh-fix-{}", i))
+                        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+                            s.pending_doh = Some(DohAction::Enable);
+                            tx.instant();
+                        })
+                        .build(p),
+                );
+            } else if let Some(fix) = crate::fixes::available(&check.name) {
+                // One-click fix behind a confirmation modal. Multi-service
+                // fixes pre-fill the checkbox list with every discovered
+                // service so the user can deselect before applying. Discovery
+                // (`sc query`) runs at CLICK time — never during the view
+                // build, which happens every frame.
                 row = row.control(
                     Button::new("Быстрое исправление")
                         .tone(ButtonTone::Neutral)
                         .size(ButtonSize::Small)
                         .key(format!("quick-fix-{}", i))
                         .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+                            let discovered =
+                                crate::fixes::discovered_services(&fix.check);
+                            s.pending_fix_discovered = discovered.clone();
+                            s.pending_fix_services = discovered; // all pre-checked
                             s.pending_fix = Some(fix.clone());
                             tx.instant();
                         })
@@ -1413,6 +1487,8 @@ pub fn mount_quick_fix_modal(s: &AppState, p: Paint, layer: &mut Vec<El>) {
         .key("quick-fix-cancel")
         .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
             s.pending_fix = None;
+            s.pending_fix_services.clear();
+            s.pending_fix_discovered.clear();
             tx.instant();
         })
         .build(p);
@@ -1422,7 +1498,11 @@ pub fn mount_quick_fix_modal(s: &AppState, p: Paint, layer: &mut Vec<El>) {
         .key("quick-fix-apply")
         .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
             s.pending_fix = None;
-            match crate::fixes::apply(&fix.check) {
+            s.pending_fix_discovered.clear();
+            // Take the selection out before clearing it; single-command fixes
+            // ignore it.
+            let selected = std::mem::take(&mut s.pending_fix_services);
+            match crate::fixes::apply_selection(&fix.check, &selected) {
                 Ok(result) => {
                     s.toasts.push(Toast::success(format!("Исправление: {}", result)), tx);
                     // Re-run the diagnostics so the results reflect reality.
@@ -1437,21 +1517,200 @@ pub fn mount_quick_fix_modal(s: &AppState, p: Paint, layer: &mut Vec<El>) {
         })
         .build(p);
 
-    let panel = ModalPanel::alert(
+    let mut panel = ModalPanel::alert(
         "quick-fix",
         format!("Быстрое исправление: {}", fix.title),
         ModalWidth::Medium,
     )
-    .description(description)
-    .button(cancel_btn)
-    .button(apply_btn)
-    .build(p);
+    .description(description);
 
-    ModalSheet::new("quick-fix-sheet", panel)
+    // Multi-service fixes: list the discovered services as checkboxes (all
+    // pre-checked) so the user chooses what the fix touches. The rows reuse
+    // the strategy-chooser pattern — a check mark on the pressed fill — and
+    // carry the aria-checked state for screen readers. The list stays visible
+    // even with nothing checked (unchecking the last service must not make the
+    // list vanish); "Применить" then refuses with «не выбраны».
+    if fix.multi_service {
+        let c = &p.k.c;
+        // Render from the DISCOVERED list (stable rows); the checked state is
+        // membership in the selection. Unchecking never removes a row.
+        let services = s.pending_fix_discovered.clone();
+        let mut list = col()
+            .key("quick-fix-services")
+            .w_full()
+            .gap(2.0);
+        list = list.child(
+            text("Службы, которые будут затронуты — отметьте нужные:")
+                .font(type_::BODY)
+                .color(c.text_muted)
+                .px(8.0)
+                .pb(4.0),
+        );
+        if services.is_empty() {
+            list = list.child(
+                text("Службы не найдены — применять нечего")
+                    .font(type_::BODY)
+                    .color(c.text_muted)
+                    .px(8.0)
+                    .py(6.0),
+            );
+        }
+        for svc in &services {
+            let checked = s.pending_fix_services.iter().any(|x| x == svc);
+            let name = svc.clone();
+            let toggle_name = name.clone();
+            let leading = if checked {
+                icon(&icons::CHECK, 15.0).color(c.icon_accent)
+            } else {
+                el().size(15.0, 15.0).a11y_hidden()
+            };
+            list = list.child(
+                row()
+                    .key(format!("quick-fix-svc-{}", name))
+                    .role("checkbox")
+                    .checked(checked)
+                    .label(name.clone())
+                    .w_full()
+                    .h(30.0)
+                    .px(10.0)
+                    .gap(8.0)
+                    .center_y()
+                    .radius(6.0)
+                    .fill(if checked { c.pressed } else { Color::TRANSPARENT })
+                    .hover(c.hover)
+                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                        if let Some(pos) =
+                            s.pending_fix_services.iter().position(|x| x == &toggle_name)
+                        {
+                            s.pending_fix_services.remove(pos);
+                        } else {
+                            s.pending_fix_services.push(toggle_name.clone());
+                        }
+                        tx.instant();
+                    })
+                    .child(leading.a11y_hidden())
+                    .child(
+                        text(name)
+                            .font(type_::BODY)
+                            .color(if checked { c.text_base } else { c.text_muted })
+                            .grow(1.0)
+                            .truncate(),
+                    ),
+            );
+        }
+        panel = panel.body(list);
+    }
+
+    panel = panel.button(cancel_btn).button(apply_btn);
+
+    ModalSheet::new("quick-fix-sheet", panel.build(p))
         .bounds(ScrimBounds::Window)
         .click_outside(true)
         .on_close(|s: &mut AppState| {
             s.pending_fix = None;
+            s.pending_fix_services.clear();
+            s.pending_fix_discovered.clear();
+        })
+        .mount(p, layer);
+}
+
+/// Mount the DoH confirmation modal: exactly what the enable/disable recipe
+/// does (templates, interface DNS swap, the DohFlags registry writes, cache
+/// flush), an admin warning when the app isn't elevated, and Apply — which
+/// runs [`doh::enable`] / [`doh::disable`] and refreshes the cached status.
+pub fn mount_doh_modal(s: &AppState, p: Paint, layer: &mut Vec<El>) {
+    let Some(action) = s.pending_doh else {
+        return;
+    };
+    let provider = doh::PROVIDERS[s.doh_provider.min(doh::PROVIDERS.len() - 1)];
+
+    let (title, description, tone) = match action {
+        DohAction::Enable => (
+            format!("Включить DoH — {}", provider.name),
+            format!(
+                "Будет выполнено:\n\
+                 1. Зарегистрирован DoH-шаблон провайдера: {} → {} (netsh dns add encryption).\n\
+                 2. DNS-серверы активных физических интерфейсов заменены на адреса провайдера — без этого Windows не пойдёт через DoH.\n\
+                 3. Для каждого интерфейса выставлен DohFlags=1 в реестре (Dnscache\\InterfaceSpecificParameters\\…\\DohInterfaceSettings) — этот флаг не ставят ни netsh, ни PowerShell-cmdlets; без него Windows не включает шифрование.\n\
+                 4. Кэш DNS сброшен (ipconfig /flushdns).\n\
+                 \n\
+                 Существующие DoH-настройки других серверов не меняются. Вернуть автоматические (DHCP) DNS-серверы можно в Параметрах Windows → Сеть и интернет → DNS интерфейса.\n\
+                 \n\
+                 Требуются права администратора.",
+                provider.v4.iter().chain(provider.v6.iter()).copied()
+                    .collect::<Vec<_>>().join(", "),
+                provider.template
+            ),
+            ButtonTone::Primary,
+        ),
+        DohAction::Disable => (
+            "Отключить DoH".to_string(),
+            "Будет выполнено:\n\
+             1. Удалены ключи DohInterfaceSettings\\Doh и Doh6 со всеми адресами, у которых DohFlags > 0 — DoH выключится на всех интерфейсах.\n\
+             2. Удалены зарегистрированные шаблоны шифрования (netsh dns delete encryption).\n\
+             3. Кэш DNS сброшен (ipconfig /flushdns).\n\
+             \n\
+             Назначение DNS-серверов интерфейсов не меняется: текущие адреса останутся, но запросы пойдут без шифрования. Включить обратно можно той же кнопкой.\n\
+             \n\
+             Требуются права администратора."
+                .to_string(),
+            ButtonTone::Danger,
+        ),
+    };
+
+    let mut description = description;
+    if !s.is_admin {
+        description.push_str(
+            "\n\nПриложение запущено не от администратора — команда, скорее всего, завершится отказом в доступе. Нажмите «Повысить права» в верхней панели, дождитесь перезапуска и повторите.",
+        );
+    }
+
+    let cancel_btn = Button::new("Отмена")
+        .tone(ButtonTone::Ghost)
+        .key("doh-cancel")
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+            s.pending_doh = None;
+            tx.instant();
+        })
+        .build(p);
+
+    let apply_btn = Button::new("Применить")
+        .tone(tone)
+        .key("doh-apply")
+        .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+            s.pending_doh = None;
+            let result = match action {
+                DohAction::Enable => {
+                    let provider = doh::PROVIDERS[s.doh_provider.min(doh::PROVIDERS.len() - 1)];
+                    doh::enable(&provider)
+                }
+                DohAction::Disable => doh::disable(),
+            };
+            match result {
+                Ok(msg) => {
+                    s.toasts.push(Toast::success(msg), tx);
+                }
+                Err(e) => {
+                    s.toasts
+                        .push(Toast::danger("DoH: не выполнено").description(e), tx);
+                }
+            }
+            s.refresh_doh_status();
+            tx.instant();
+        })
+        .build(p);
+
+    let panel = ModalPanel::alert("doh", title, ModalWidth::Medium)
+        .description(description)
+        .button(cancel_btn)
+        .button(apply_btn)
+        .build(p);
+
+    ModalSheet::new("doh-sheet", panel)
+        .bounds(ScrimBounds::Window)
+        .click_outside(true)
+        .on_close(|s: &mut AppState| {
+            s.pending_doh = None;
         })
         .mount(p, layer);
 }

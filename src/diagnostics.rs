@@ -176,7 +176,7 @@ pub fn problem_advice(name: &str) -> Option<&'static str> {
         "OneDrive" => "zapret установлен в папку OneDrive — синхронизация может мешать winws2. Перенесите приложение вне OneDrive (например, C:\\zapret).",
         "WinDivert64.sys" => "Файл драйвера WinDivert не найден в bin/ — обход не заработает. Обновите бинарники: Настройки → Обновления бинарников.",
         "VPN Services" => "Запущены VPN-сервисы — некоторые VPN конфликтуют с zapret. Отключите все VPN на время работы обхода; какие именно службы найдены — в «Подробном выводе».",
-        "Secure DNS (DoH)" => "Системный Secure DNS (DoH) не настроен — включите шифрованный DNS в браузере или в Windows 11: Параметры → Сеть → DNS.",
+        "Secure DNS (DoH)" => "Системный Secure DNS (DoH) не настроен — нажмите «Настроить DoH» (провайдер на выбор: Cloudflare, Quad9, Google, AdGuard; шифрование включится для всех активных интерфейсов) или в разделе «Настройки» → «Безопасный DNS (DoH)».",
         "Hosts File" => "В hosts есть записи youtube.com/youtu.be — они могут ломать доступ к YouTube. Удалите эти записи из C:\\Windows\\System32\\drivers\\etc\\hosts (от администратора).",
         "WinDivert Conflict" => "winws2 не запущен, но служба WinDivert активна — её может занимать другой обход. Освободите её (от администратора): net stop WinDivert && sc delete WinDivert.",
         "Conflicting Bypasses" => "Найдены конфликтующие службы обходов (GoodbyeDPI, discordfix_zapret, winws1/winws2) — удалите их (от администратора): net stop <служба> && sc delete <служба>; точный список — в «Подробном выводе».",

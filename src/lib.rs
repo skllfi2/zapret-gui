@@ -2,6 +2,7 @@ pub mod app;
 pub mod config;
 pub mod console;
 pub mod diagnostics;
+pub mod doh;
 pub mod fixes;
 pub mod install;
 pub mod single_instance;
