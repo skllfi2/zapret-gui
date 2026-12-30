@@ -204,7 +204,7 @@ pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El 
 /// chosen file's winws2 command line), then run/stop for the selection.
 pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
     let start_selected_btn = Button::new("Запустить вручную")
-        .tone(ButtonTone::Primary)
+        .tone(ButtonTone::Neutral)
         .key("start-strategy")
         .disabled(s.selected_strategy.is_none())
         .help("Прямой запуск winws2 выбранной стратегии дочерним процессом приложения — мимо службы; выбор записывается в реестр. Чтобы служба работала по новой стратегии, переустановите её на странице «Служба»")
@@ -258,88 +258,19 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
                 .build(p),
         );
 
-    // Search: the kit's plain single-line field with the search glyph — narrows
-    // the 24-file list to what the user types (case-insensitive substring).
-    let search = rune_kit::TextInput::new(&s.strategy_filter)
-        .plain()
-        .placeholder("Поиск стратегии…")
-        .label("Поиск стратегии")
-        .leading_icon(p.k.glyph.search)
-        .leading_icon_size(14.0)
-        .width(None)
-        .on_edit(|s: &mut AppState| &mut s.strategy_filter)
-        .build(p.k);
-
-    // The list: one Rune row per strategy — the selected one gets a check mark
-    // and the pressed fill, a file whose winws2 command line could not be read
-    // stays listed with a warning mark and a hint. Rows sit directly on the
-    // panel (no inner box), as the shell's own lists do.
-    let c = &p.k.c;
-    let filtered = s.filtered_strategies();
-    let mut picker = col()
-        .key("strategy-picker")
-        .w_full()
-        .h(300.0)
-        .gap(2.0)
-        .scroll(ScrollSpec::default());
-    if filtered.is_empty() {
-        picker = picker.child(
-            text(if s.strategies.is_empty() {
-                "Стратегии не найдены — *.bat должны лежать рядом с приложением"
-            } else {
-                "Ничего не найдено — измените запрос"
-            })
-            .font(type_::BODY)
-            .color(t.text_secondary)
-            .px(8.0)
-            .py(8.0)
-        );
-    }
-    for st in filtered {
-        let selected = s.selected_strategy.as_deref() == Some(st.name.as_str());
-        let name = st.name.clone();
-        let broken = st.args.is_empty();
-        let row_name = name.clone();
-        // A reserved leading column keeps every name on one spine: check when
-        // selected, warning when the command line is unreadable, empty otherwise.
-        let leading = if selected {
-            icon(&icons::CHECK, 15.0).color(c.icon_accent)
-        } else if broken {
-            icon(&icons::WARNING, 15.0).color(p.warning())
-        } else {
-            el().size(15.0, 15.0).a11y_hidden()
-        };
-        let mut item = row()
-            .key(format!("strategy-{}", name))
-            .role("button")
-            .label(row_name.clone())
-            .w_full()
-            .h(32.0)
-            .px(10.0)
-            .gap(8.0)
-            .center_y()
-            .radius(6.0)
-            .fill(if selected { c.pressed } else { Color::TRANSPARENT })
-            .hover(c.hover)
-            .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                s.selected_strategy = Some(row_name.clone());
-                tx.instant();
-            })
-            .child(leading.a11y_hidden())
-            .child(
-                text(name)
-                    .font(type_::BODY)
-                    .color(if selected { c.text_base } else { c.text_muted })
-                    .grow(1.0)
-                    .truncate()
-            );
-        if broken {
-            item = item.child(
-                text("нет команды").font(type_::BODY).color(t.text_secondary)
-            );
-        }
-        picker = picker.child(item);
-    }
+    // Strategy selection moved into a modal (search + the full list behind one
+    // button — `mount_strategy_picker_modal`): the page itself stays short —
+    // status, the chooser, the selection's command, and the actions.
+    let pick_btn = Button::new("Выбрать стратегию")
+        .tone(ButtonTone::Primary)
+        .key("pick-strategy")
+        .help("Открыть окно выбора стратегии: поиск по списку *.bat рядом с приложением")
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+            s.strategy_filter.clear();
+            s.strategy_picker_open = true;
+            tx.instant();
+        })
+        .build(p);
 
     // The selected strategy's real winws2 command line — what "Запустить" will
     // run and what the service would get (the parsed *.bat line, substitutions
@@ -367,8 +298,7 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
         .child(build_loading_indicator(s, p, t))
         .child(build_error_message(s, p, t))
         .child(strategy_section.build(p))
-        .child(search)
-        .child(picker)
+        .child(pick_btn)
         .children(selected_details)
         // The strategy test battery moved to «Диагностика и тесты» — this page
         // is selection + command inspection + manual quick runs.
@@ -381,7 +311,7 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
         )
 }
 /// Build the settings section view (OpenCode Desktop style: Switch toggles + Button actions)
-pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer: &mut Vec<El>) -> El {
+pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer: &mut Vec<El>, win: (f32, f32)) -> El {
     // Helper for action buttons with tone
     let action_btn = |key: &str, label: &str, tone: ButtonTone, on_press: fn(&mut AppState)| -> El {
         Button::new(label)
@@ -612,7 +542,8 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
     let logs_display = col()
         .key("logs-display")
         .w_full()
-        .h(160.0)
+        // Adaptive: grows with a stretched window, clamped.
+        .h((win.1 * 0.22).clamp(140.0, 340.0))
         .fill(t.bg)
         .radius(6.0)
         .px(12.0)
@@ -794,7 +725,7 @@ fn build_active_fakes_section(s: &AppState, p: Paint, layer: &mut Vec<El>) -> El
 /// native port of the original's interactive `utils/test zapret.ps1` menus —
 /// the service and the app's own strategy are switched off for the run and
 /// restored after it (see `AppState::start_strategy_tests`).
-fn build_strategy_tests_panel(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
+fn build_strategy_tests_panel(s: &AppState, p: Paint, t: rune::tok::Theme, win: (f32, f32)) -> El {
     let kind_segmented = Segmented::new(
         "test-kind",
         &[TestKind::Standard.label(), TestKind::Dpi.label()],
@@ -902,7 +833,8 @@ fn build_strategy_tests_panel(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
         col()
             .key("strategy-tests-display")
             .w_full()
-            .h(220.0)
+            // Adaptive: grows with a stretched window, clamped.
+            .h((win.1 * 0.28).clamp(200.0, 420.0))
             .fill(t.bg)
             .radius(6.0)
             .px(12.0)
@@ -952,7 +884,7 @@ fn build_strategy_tests_panel(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
 }
 
 /// Build the diagnostics section view
-pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
+pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme, win: (f32, f32)) -> El {
     let run_diagnostics_btn = Button::new("Запустить диагностику")
         .tone(ButtonTone::Primary)
         .key("run-diagnostics")
@@ -967,9 +899,10 @@ pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme) ->
         })
         .build(p);
 
-    // Results after a run: one summary row + one row per check with a colored
-    // status pill — the summary information, replacing the old wall-of-text
-    // dump. Failures and warnings stand out by tone alone.
+    // Results after a run: one summary row + one row per PROBLEM check with a
+    // colored status pill. The compact form on purpose — a row per every check
+    // (18) made the page scroll forever; the passed ones live in the summary
+    // count, and every detail stays in the raw disclosure below.
     let results = s.diagnostics_report.as_ref().map(|report| {
         let total_ms: u128 = report.checks.iter().map(|c| c.duration_ms).sum();
         let (status, tone) = if report.failed_checks > 0 {
@@ -990,12 +923,13 @@ pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme) ->
                     .build(p),
             );
         for (i, check) in report.checks.iter().enumerate() {
+            if check.success && !check.warn {
+                continue; // passed checks: the summary count carries them
+            }
             let (label, ctone) = if !check.success {
                 ("провалена", Tone::Danger)
-            } else if check.warn {
-                ("предупреждение", Tone::Warning)
             } else {
-                ("пройдена", Tone::Success)
+                ("предупреждение", Tone::Warning)
             };
             section = section.row(
                 SettingsRow::new(format!("diag-check-{}", i), check.name.clone())
@@ -1024,7 +958,8 @@ pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme) ->
                         col()
                             .key("diagnostics-display")
                             .w_full()
-                            .h(320.0)
+                            // Adaptive: grows with a stretched window, clamped.
+                            .h((win.1 * 0.38).clamp(240.0, 520.0))
                             .fill(t.bg)
                             .radius(6.0)
                             .px(12.0)
@@ -1059,7 +994,7 @@ pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme) ->
         // The strategy test battery lives here too (moved from «Стратегии»):
         // system checks and strategy batteries are one «проверки» concern, and
         // the page is named for both («Диагностика и тесты»).
-        .child(build_strategy_tests_panel(s, p, t))
+        .child(build_strategy_tests_panel(s, p, t, win))
 }
 
 /// Build binary updates section
@@ -1301,6 +1236,125 @@ pub fn mount_list_editor_modal(s: &AppState, p: Paint, layer: &mut Vec<El>) {
         .mount(p, layer);
 }
 
+/// Mount the strategy chooser modal (opened by «Выбрать стратегию»): the search
+/// field + the full *.bat list that used to live inline on the page. A click on
+/// a row selects the strategy and closes the modal — the page behind then shows
+/// the selection's command line. `win` is the live window size, so the list
+/// grows with a stretched window (adaptive height, clamped).
+pub fn mount_strategy_picker_modal(s: &AppState, p: Paint, layer: &mut Vec<El>, win: (f32, f32)) {
+    if !s.strategy_picker_open {
+        return;
+    }
+
+    let search = rune_kit::TextInput::new(&s.strategy_filter)
+        .plain()
+        .placeholder("Поиск стратегии…")
+        .label("Поиск стратегии")
+        .leading_icon(p.k.glyph.search)
+        .leading_icon_size(14.0)
+        .width(None)
+        .on_edit(|s: &mut AppState| &mut s.strategy_filter)
+        .build(p.k);
+
+    // One row per strategy — the selected one gets a check mark and the pressed
+    // fill, an unreadable command line stays listed with a warning mark. Rows
+    // sit directly on the panel (no inner box), as the shell's own lists do.
+    let c = &p.k.c;
+    let filtered = s.filtered_strategies();
+    let list_h = (win.1 - 300.0).clamp(300.0, 560.0);
+    let mut list = col()
+        .key("strategy-picker-modal")
+        .w_full()
+        .h(list_h)
+        .gap(2.0)
+        .scroll(ScrollSpec::default());
+    if filtered.is_empty() {
+        list = list.child(
+            text(if s.strategies.is_empty() {
+                "Стратегии не найдены — *.bat должны лежать рядом с приложением"
+            } else {
+                "Ничего не найдено — измените запрос"
+            })
+            .font(type_::BODY)
+            .color(c.text_muted)
+            .px(8.0)
+            .py(8.0),
+        );
+    }
+    for st in filtered {
+        let selected = s.selected_strategy.as_deref() == Some(st.name.as_str());
+        let name = st.name.clone();
+        let broken = st.args.is_empty();
+        let row_name = name.clone();
+        let leading = if selected {
+            icon(&icons::CHECK, 15.0).color(c.icon_accent)
+        } else if broken {
+            icon(&icons::WARNING, 15.0).color(p.warning())
+        } else {
+            el().size(15.0, 15.0).a11y_hidden()
+        };
+        let mut item = row()
+            .key(format!("strategy-{}", name))
+            .role("button")
+            .label(row_name.clone())
+            .w_full()
+            .h(32.0)
+            .px(10.0)
+            .gap(8.0)
+            .center_y()
+            .radius(6.0)
+            .fill(if selected { c.pressed } else { Color::TRANSPARENT })
+            .hover(c.hover)
+            .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                s.selected_strategy = Some(row_name.clone());
+                s.strategy_picker_open = false; // selecting closes the chooser
+                tx.instant();
+            })
+            .child(leading.a11y_hidden())
+            .child(
+                text(name)
+                    .font(type_::BODY)
+                    .color(if selected { c.text_base } else { c.text_muted })
+                    .grow(1.0)
+                    .truncate(),
+            );
+        if broken {
+            item = item.child(text("нет команды").font(type_::BODY).color(c.text_muted));
+        }
+        list = list.child(item);
+    }
+
+    let body = col()
+        .key("strategy-picker-body")
+        .w_full()
+        .gap(10.0)
+        .child(search)
+        .child(list);
+
+    let cancel_btn = Button::new("Отмена")
+        .tone(ButtonTone::Ghost)
+        .key("picker-cancel")
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+            s.strategy_picker_open = false;
+            tx.instant();
+        })
+        .build(p);
+
+    let panel = ModalPanel::new("strategy-picker", "Выбор стратегии", ModalWidth::Wide)
+        .description("Поиск и выбор стратегии обхода — список *.bat рядом с приложением; клик по строке выбирает стратегию и закрывает окно")
+        .body(body)
+        .button(cancel_btn)
+        .build(p);
+
+    ModalSheet::new("strategy-picker-sheet", panel)
+        .bounds(ScrimBounds::Window)
+        .click_outside(true)
+        .on_close(|s: &mut AppState| {
+            s.strategy_picker_open = false;
+        })
+        .mount(p, layer);
+}
+
 /// Mount the command palette (Ctrl+K quick jump) when open.
 /// Items: section navigation + common commands.
 pub fn mount_command_palette(s: &AppState, p: Paint, layer: &mut Vec<El>) {
@@ -1460,32 +1514,15 @@ pub fn build_about_section(s: &AppState, p: Paint) -> El {
         ))
         .build(p);
 
-    let status_info = col()
-        .key("status-info")
-        .w_full()
-        .gap(8.0)
-        .child(
-            SettingsSection::new("status", "Текущий статус")
-                .row(
-                    SettingsRow::new("status-summary", "Сводка")
-                        .description(s.status_summary())
-                        .build(p),
-                )
-                .row(
-                    SettingsRow::new("logs-count", "Записей в логах")
-                        .description(format!("{}", s.logs.len()))
-                        .build(p),
-                )
-                .build(p)
-        );
-
+    // The live status block ("Текущий статус") was removed: it duplicated the
+    // «Служба» page (service state, strategy) and the journal count lives in
+    // «Настройки → Журнал событий» — the About page stays about the project.
     col()
         .gap(16.0)
         .child(about_pane)
         .child(purpose_section)
         .child(system_section)
         .child(links_section)
-        .child(status_info)
 }
 
 /// Build one sidebar navigation item (polished Anomaly NavItem with icon),
@@ -1674,14 +1711,22 @@ pub fn build_sidebar_toggle_mask(s: &AppState, p: Paint) -> El {
 /// Build the full settings shell (sidebar + pane header + body) replacing the
 /// hand-rolled titlebar/sidebar/content layout. Uses anomaly-rune-ui SettingsShell
 /// with a resizable/collapsible sidebar and proper nav icons.
-pub fn build_settings_shell(s: &AppState, p: Paint, t: rune::tok::Theme, layer: &mut Vec<El>) -> El {
+pub fn build_settings_shell(
+    s: &AppState,
+    p: Paint,
+    t: rune::tok::Theme,
+    layer: &mut Vec<El>,
+    win: (f32, f32),
+) -> El {
     // Body = active section content (the event journal lives inside Settings).
     // The overlay layer rides along for the Settings pickers' floating listboxes.
+    // `win` is the live window size — the sections with fixed-height boxes use
+    // it so they grow with a stretched window.
     let body = match s.active_section {
         Section::Service => build_service_section(s, p, t),
         Section::Strategies => build_strategies_section(s, p, t),
-        Section::Settings => build_settings_section(s, p, t, layer),
-        Section::Diagnostics => build_diagnostics_section(s, p, t),
+        Section::Settings => build_settings_section(s, p, t, layer, win),
+        Section::Diagnostics => build_diagnostics_section(s, p, t, win),
         Section::About => build_about_section(s, p),
     };
 

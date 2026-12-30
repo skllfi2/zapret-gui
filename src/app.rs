@@ -233,6 +233,10 @@ pub struct AppState {
     pub diagnostics_report: Option<DiagnosticsReport>,
     /// Fold state for the raw diagnostics output disclosure (session-only).
     pub diag_raw_open: bool,
+    /// Strategy chooser modal open state (session-only): «Выбрать стратегию»
+    /// on the Strategies page opens it; a click on a list row selects the
+    /// strategy and closes the modal.
+    pub strategy_picker_open: bool,
     // P0: Filters (the original's game filter is mode-based: disabled/tcp/udp/all
     // + TCP/UDP port ranges, persisted in utils\game_filter.enabled)
     pub game_filter: GameFilterSettings,

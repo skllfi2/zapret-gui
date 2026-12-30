@@ -1,15 +1,39 @@
 use zapret_gui::app::{AppState, Section};
+use zapret_gui::config::UserSettings;
 use rune::{AppSpec, App, Cx, El, ColorScheme, Titlebar, Tx, col};
 use rune::tok;
 use anomaly_rune_ui::{Paint, DensityProfile, ToastOverlay};
 use zapret_gui::ui::views;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Application version
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Application name
 pub const APP_NAME: &str = "Zapret GUI";
-/// Intended window content size in logical points.
-pub const WINDOW_SIZE: (f32, f32) = (900.0, 650.0);
+
+/// The last live window size (`w_bits << 32 | h_bits`), written by `view` every
+/// frame and read by [`save_window_size`] on close — the close hook gets no
+/// `Cx`, so the size travels through this static. Zero until the first frame.
+static WINDOW_SIZE_BITS: AtomicU64 = AtomicU64::new(0);
+
+/// Persist the window size on close: the user may have stretched the window,
+/// and the next launch restores it (the AppSpec size below). `view` stores the
+/// live size into [`WINDOW_SIZE_BITS`] every frame.
+fn save_window_size(s: &mut AppState, _tx: &mut Tx) {
+    let bits = WINDOW_SIZE_BITS.load(Ordering::Relaxed);
+    if bits == 0 {
+        return;
+    }
+    let w = f32::from_bits((bits >> 32) as u32);
+    let h = f32::from_bits(bits as u32);
+    // Sanity bounds — a degenerate report (minimized window, odd DPI) must not
+    // overwrite a good persisted size.
+    if (320.0..=4096.0).contains(&w) && (240.0..=4096.0).contains(&h) {
+        s.settings.window_width = w;
+        s.settings.window_height = h;
+        s.save_settings();
+    }
+}
 
 /// Global shortcut handler (Ctrl+Alt+T): toggle light/dark theme.
 /// Must be a plain `fn` (no captures) per `App::global_shortcut` signature.
@@ -132,13 +156,22 @@ fn main() {
         false
     }
 
-    // Create app with borderless window option
+    // Create app with borderless window option.
+    // Window size: restore what the user last left the window at (they may have
+    // stretched it; `save_window_size` persists it on close). UserSettings::load
+    // falls back to the 900×650 default for a missing/corrupt file; the clamps
+    // keep a bad persisted value from opening an unusable window.
+    let persisted = UserSettings::load(&UserSettings::default_path());
+    let window_size = (
+        persisted.window_width.clamp(420.0, 3840.0),
+        persisted.window_height.clamp(300.0, 2160.0),
+    );
     let spec = AppSpec::<AppState> {
         fonts: rune_theme_opencode::FONTS,
         families: rune_theme_opencode::FAMILIES,
         poll: Some(poll),
         on_key: Some(on_key),
-        ..AppSpec::new(APP_NAME, WINDOW_SIZE, AppState::new, view)
+        ..AppSpec::new(APP_NAME, window_size, AppState::new, view)
     };
 
     // Windows: no native titlebar — Rune draws its own frame with caption buttons
@@ -150,6 +183,7 @@ fn main() {
         .color_scheme(ColorScheme::Dark)
         .global_shortcut("ctrl+alt+t", global_toggle_theme)
         .titlebar(Titlebar::new(views::TITLEBAR_H))
+        .on_close(save_window_size)
         .centered();
 
     app.run();
@@ -159,6 +193,15 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let p = Paint::from_cx(cx, s.dark, DensityProfile::Utility);
     let dark = s.dark.unwrap_or(cx.system_dark());
     let t = tok::theme(dark);
+
+    // Live window size: feeds the adaptive box heights (the sections with
+    // fixed-height list/display boxes clamp against it, so they grow with a
+    // stretched window) and is remembered for save_window_size on close.
+    let win = cx.window_size();
+    WINDOW_SIZE_BITS.store(
+        ((win.0.to_bits() as u64) << 32) | win.1.to_bits() as u64,
+        Ordering::Relaxed,
+    );
 
     // Titlebar band in OpenCode Desktop's style (44pt, bg_deep, WindowTitlebar):
     // Rune draws the caption buttons over its trailing edge; from_insets reserves
@@ -175,7 +218,7 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     // Settings shell under the band: the slot grows into the remaining height and
     // carries the mask over the shell's own floating sidebar toggle — that control
     // moved to the titlebar, and the pinned anomaly-rune-ui can't suppress it via API.
-    let shell = views::build_settings_shell(s, p, t, &mut layer);
+    let shell = views::build_settings_shell(s, p, t, &mut layer, win);
     let shell_slot = col().key("shell-slot").w_full().grow(1.0).min_h(0.0)
         .child(shell)
         .child(views::build_sidebar_toggle_mask(s, p));
@@ -185,6 +228,7 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     // Mount overlay layer (modal + palette + toasts) above the window
     views::mount_update_modal(s, p, &mut layer);
     views::mount_list_editor_modal(s, p, &mut layer);
+    views::mount_strategy_picker_modal(s, p, &mut layer, win);
     views::mount_command_palette(s, p, &mut layer);
     ToastOverlay::new(&s.toasts, |s: &mut AppState| &mut s.toasts)
         .on_action(|_s: &mut AppState, _toast_id, _action_id, _tx| {
