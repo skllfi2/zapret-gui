@@ -156,6 +156,34 @@ impl DiagnosticsReport {
     }
 }
 
+/// Russian «причина + как исправить» hint for a problem check (warn/fail) — the
+/// results list shows it per problem row, because the raw English findings in
+/// the output are easy to miss and the commands there are the actionable part.
+/// `None` for checks that never carry advice (the caller only asks for problems,
+/// so `None` falls back to a pointer at the raw report).
+pub fn problem_advice(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "Zapret Path" => "winws2.exe не найден в bin/ — обход не заработает. Обновите бинарники: Настройки → Обновления бинарников → «Проверить обновления».",
+        "Base Filtering Engine" => "Служба BFE (Base Filtering Engine) не запущена — она нужна для работы WinDivert/zapret. Откройте services.msc: тип запуска «Автоматически», затем запустите службу.",
+        "Proxy" => "Включён системный прокси — убедитесь, что он валиден. Если прокси не используется, отключите его: Параметры Windows → Сеть → Прокси.",
+        "TCP Timestamps" => "TCP timestamps отключены — замедляет работу за некоторыми сетями и NAT. Включите (от администратора): netsh interface tcp set global timestamps=enabled, затем перезагрузите ПК.",
+        "Adguard" => "Процесс AdguardSvc.exe запущен — Adguard может ломать Discord. Закройте Adguard или добавьте zapret в его исключения.",
+        "Killer Services" => "Найдены службы Killer (Killer Suite) — они конфликтуют с zapret. Удалите Killer или отключите его службы через services.msc.",
+        "Intel Connectivity" => "Найдена служба Intel Connectivity Network Service — конфликтует с zapret. Отключите её через services.msc.",
+        "Check Point" => "Найдены службы Check Point — конфликтуют с zapret. Попробуйте удалить Check Point.",
+        "SmartByte" => "Найдена служба SmartByte — конфликтует с zapret. Удалите её или отключите через services.msc.",
+        "Cyrillic Path" => "В пути установки есть кириллические символы — если обход не работает, перенесите приложение в путь без кириллицы (например, C:\\zapret).",
+        "OneDrive" => "zapret установлен в папку OneDrive — синхронизация может мешать winws2. Перенесите приложение вне OneDrive (например, C:\\zapret).",
+        "WinDivert64.sys" => "Файл драйвера WinDivert не найден в bin/ — обход не заработает. Обновите бинарники: Настройки → Обновления бинарников.",
+        "VPN Services" => "Запущены VPN-сервисы — некоторые VPN конфликтуют с zapret. Отключите все VPN на время работы обхода; какие именно службы найдены — в «Подробном выводе».",
+        "Secure DNS (DoH)" => "Системный Secure DNS (DoH) не настроен — включите шифрованный DNS в браузере или в Windows 11: Параметры → Сеть → DNS.",
+        "Hosts File" => "В hosts есть записи youtube.com/youtu.be — они могут ломать доступ к YouTube. Удалите эти записи из C:\\Windows\\System32\\drivers\\etc\\hosts (от администратора).",
+        "WinDivert Conflict" => "winws2 не запущен, но служба WinDivert активна — её может занимать другой обход. Освободите её (от администратора): net stop WinDivert && sc delete WinDivert.",
+        "Conflicting Bypasses" => "Найдены конфликтующие службы обходов (GoodbyeDPI, discordfix_zapret, winws1/winws2) — удалите их (от администратора): net stop <служба> && sc delete <служба>; точный список — в «Подробном выводе».",
+        _ => return None,
+    })
+}
+
 /// The original's Cyrillic-path check (service.bat:502-509): the install path
 /// contains characters from the Cyrillic ranges the original's PowerShell test
 /// covers (`[а-яА-ЯёЁ]`).

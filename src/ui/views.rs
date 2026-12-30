@@ -272,23 +272,21 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
         })
         .build(p);
 
-    // The selected strategy's real winws2 command line — what "Запустить" will
-    // run and what the service would get (the parsed *.bat line, substitutions
-    // applied). Shown so the choice is never a blind one.
+    // What is selected, by name. The winws2 command line itself is NOT shown:
+    // it's long, read-only, and nothing here edits it — the chooser modal marks
+    // files whose command line couldn't be parsed, and this card repeats only
+    // that warning when it applies.
     let selected_details: Option<El> = s.selected_strategy.as_ref().and_then(|name| {
         let st = s.strategies.iter().find(|st| st.name == *name)?;
-        let command = if st.args.is_empty() {
-            "Командная строка winws2 недоступна — файл не разобран".to_string()
+        let row = SettingsRow::new("strategy-command", st.name.clone());
+        let row = if st.args.is_empty() {
+            row.description("Командная строка winws2 недоступна — файл *.bat не разобран")
         } else {
-            format!("winws2.exe {}", st.args.join(" "))
+            row
         };
         Some(
             SettingsSection::new("strategy-details", "Выбранная стратегия")
-                .row(
-                    SettingsRow::new("strategy-command", st.name.clone())
-                        .description(command)
-                        .build(p),
-                )
+                .row(row.build(p))
                 .build(p),
         )
     });
@@ -899,10 +897,11 @@ pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme, wi
         })
         .build(p);
 
-    // Results after a run: one summary row + one row per PROBLEM check with a
-    // colored status pill. The compact form on purpose — a row per every check
-    // (18) made the page scroll forever; the passed ones live in the summary
-    // count, and every detail stays in the raw disclosure below.
+    // Results after a run: the summary row, then one row per PROBLEM check with
+    // the Russian cause+fix advice (problems are what the user acts on —
+    // failures first, then warnings), then the passed checks as ONE compact
+    // list of names. The full list stays visible without the 18-row wall, and
+    // the raw output remains in the disclosure below.
     let results = s.diagnostics_report.as_ref().map(|report| {
         let total_ms: u128 = report.checks.iter().map(|c| c.duration_ms).sum();
         let (status, tone) = if report.failed_checks > 0 {
@@ -914,27 +913,52 @@ pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme, wi
         };
         let mut section = SettingsSection::new("diag-results", "Итоги диагностики")
             .row(
+                // Severity as a trailing pill (tag), the numbers as the row line:
+                // `description` and `status` write the SAME line slot, so both
+                // can't coexist — the pill carries the verdict, the line the detail.
                 SettingsRow::new("diag-summary", "Результат")
+                    .tag(StatusPill::new(status).tone(tone).compact(true).build(p))
                     .description(format!(
                         "Пройдено {} из {} проверок · суммарно {} мс",
                         report.passed_checks, report.total_checks, total_ms
                     ))
-                    .status(status, tone)
                     .build(p),
             );
-        for (i, check) in report.checks.iter().enumerate() {
-            if check.success && !check.warn {
-                continue; // passed checks: the summary count carries them
-            }
+
+        // Problem rows: name + severity pill + the Russian cause-and-fix advice.
+        let mut problems = report
+            .checks
+            .iter()
+            .filter(|c| !c.success || c.warn)
+            .collect::<Vec<_>>();
+        problems.sort_by_key(|c| c.success); // failures (false) before warnings (true)
+        for (i, check) in problems.iter().enumerate() {
             let (label, ctone) = if !check.success {
                 ("провалена", Tone::Danger)
             } else {
                 ("предупреждение", Tone::Warning)
             };
+            let advice = crate::diagnostics::problem_advice(&check.name)
+                .unwrap_or("Подробности — в «Подробном выводе» ниже.");
             section = section.row(
-                SettingsRow::new(format!("diag-check-{}", i), check.name.clone())
-                    .description(format!("{} · {} мс", check.command, check.duration_ms))
-                    .status(label, ctone)
+                SettingsRow::new(format!("diag-problem-{}", i), check.name.clone())
+                    .tag(StatusPill::new(label).tone(ctone).compact(true).build(p))
+                    .description(advice)
+                    .build(p),
+            );
+        }
+
+        // The passed checks as one compact list of names.
+        let passed = report
+            .checks
+            .iter()
+            .filter(|c| c.success && !c.warn)
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>();
+        if !passed.is_empty() {
+            section = section.row(
+                SettingsRow::new("diag-passed", format!("Пройдено ({})", passed.len()))
+                    .description(passed.join(" · "))
                     .build(p),
             );
         }
