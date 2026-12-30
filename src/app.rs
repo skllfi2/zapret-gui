@@ -26,7 +26,7 @@ use crate::zapret::settings::{
 };
 use crate::zapret::strategy::{Substitutions, list_strategies};
 use crate::zapret::{ProcessAdapter, ServiceAdapter, Strategy};
-use crate::config::{ThemeMode, UserLists, UserSettings};
+use crate::config::{StartupPage, ThemeMode, UserLists, UserSettings};
 use crate::diagnostics::{Diagnostics, DiagnosticsReport};
 use crate::updater::{
     BinaryUpdater, ProgramUpdateStatus, ProgramUpdater, UpdateCheckStatus, BinaryUpdateInfo,
@@ -340,6 +340,9 @@ pub struct AppState {
     pub toasts: ToastHost,
     /// Appearance mode: System (follow the OS theme, live) / Light / Dark.
     pub theme_mode: ThemeMode,
+    /// Which section opens at start: Default (always «Служба») or Last (the
+    /// one open when the app last closed).
+    pub startup_page: StartupPage,
     pub remove_state: ConfirmState,
     // UI: modal confirming a binary update (index into available_updates)
     pub pending_update: Option<usize>,
@@ -491,16 +494,22 @@ impl AppState {
         state.os_info = os_info_cached();
         state.zapret_version = zapret_binary_version();
         
-        // Restore last active section (4 was the old standalone Logs page — the
-        // journal now lives inside Settings, so it lands there)
-        state.active_section = match state.settings.last_section {
-            0 => Section::Service,
-            1 => Section::Strategies,
-            2 => Section::Settings,
-            3 => Section::Diagnostics,
-            4 => Section::Settings,
-            5 => Section::About,
-            _ => Section::Service,
+        // Startup section: Default always opens the start page («Служба»);
+        // Last restores the section open when the app last closed (4 was the
+        // old standalone Logs page — the journal now lives inside Settings, so
+        // it lands there). Old settings files without the field get Default.
+        state.startup_page = state.settings.startup_page.unwrap_or_default();
+        state.active_section = match state.startup_page {
+            StartupPage::Default => Section::Service,
+            StartupPage::Last => match state.settings.last_section {
+                0 => Section::Service,
+                1 => Section::Strategies,
+                2 => Section::Settings,
+                3 => Section::Diagnostics,
+                4 => Section::Settings,
+                5 => Section::About,
+                _ => Section::Service,
+            },
         };
 
         // Binary updater (the About page's version line and the settings'
@@ -565,6 +574,7 @@ impl AppState {
         };
         
         self.settings.theme_mode = Some(self.theme_mode);
+        self.settings.startup_page = Some(self.startup_page);
         // Legacy bool: the pinned mode when one is chosen; System keeps the
         // last known value so the file stays coherent for old readers.
         self.settings.dark_mode = match self.theme_mode {
@@ -612,6 +622,7 @@ impl AppState {
         };
         
         self.settings.theme_mode = Some(self.theme_mode);
+        self.settings.startup_page = Some(self.startup_page);
         self.settings.dark_mode = match self.theme_mode {
             ThemeMode::Light => false,
             ThemeMode::Dark => true,
@@ -628,16 +639,21 @@ impl AppState {
             Ok(settings) => {
                 self.settings = settings;
                 self.theme_mode = self.settings.theme_mode_or_legacy();
+                self.startup_page = self.settings.startup_page.unwrap_or_default();
                 
-                // Restore active section (4 was the old standalone Logs page)
-                self.active_section = match self.settings.last_section {
-                    0 => Section::Service,
-                    1 => Section::Strategies,
-                    2 => Section::Settings,
-                    3 => Section::Diagnostics,
-                    4 => Section::Settings,
-                    5 => Section::About,
-                    _ => Section::Service,
+                // Restore active section per the imported startup behaviour
+                // (4 was the old standalone Logs page)
+                self.active_section = match self.startup_page {
+                    StartupPage::Default => Section::Service,
+                    StartupPage::Last => match self.settings.last_section {
+                        0 => Section::Service,
+                        1 => Section::Strategies,
+                        2 => Section::Settings,
+                        3 => Section::Diagnostics,
+                        4 => Section::Settings,
+                        5 => Section::About,
+                        _ => Section::Service,
+                    },
                 };
                 
                 self.log("Settings imported successfully");

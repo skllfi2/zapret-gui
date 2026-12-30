@@ -4,7 +4,7 @@
 //! for better testability and maintainability.
 
 use crate::app::{AppState, Section, EditingList, DohAction, open_url_in_browser, zapret_root};
-use crate::config::ThemeMode;
+use crate::config::{StartupPage, ThemeMode};
 use crate::doh;
 use crate::testing::TestKind;
 use std::sync::atomic::Ordering;
@@ -532,6 +532,20 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
     })
     .build(p);
 
+    // Startup page: which section opens at launch — the start page (default)
+    // or the one that was open when the app last closed.
+    let startup_segmented = Segmented::new(
+        "startup-page",
+        &StartupPage::LABELS,
+        Some(s.startup_page.index()),
+    )
+    .on_pick(|s: &mut AppState, index, tx: &mut Tx| {
+        s.startup_page = StartupPage::from_index(index);
+        s.save_settings();
+        tx.instant();
+    })
+    .build(p);
+
     let program_update_desc = match &s.program_update_status {
         ProgramUpdateStatus::Idle => format!("Текущая версия: v{}", env!("CARGO_PKG_VERSION")),
         ProgramUpdateStatus::Checking => "Проверяю обновления на GitHub…".to_string(),
@@ -597,6 +611,12 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
             SettingsRow::new("theme", "Тема оформления")
                 .description(theme_desc)
                 .control(theme_segmented)
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("startup-page", "Стартовая страница")
+                .description("Какой раздел открывается при запуске: «Стартовая» — всегда «Служба»; «Последняя открытая» — раздел, открытый перед выходом из приложения")
+                .control(startup_segmented)
                 .build(p),
         )
         .row(

@@ -43,11 +43,47 @@ impl ThemeMode {
     }
 }
 
+/// Which section opens at app start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StartupPage {
+    /// Always the start page («Служба») — the default behaviour.
+    #[default]
+    Default,
+    /// The section that was open when the app last closed (`last_section`).
+    Last,
+}
+
+impl StartupPage {
+    /// Labels for the Settings segmented control, in [`StartupPage::index`] order.
+    pub const LABELS: [&'static str; 2] = ["Стартовая", "Последняя открытая"];
+
+    /// The segment index of this mode.
+    pub fn index(self) -> usize {
+        match self {
+            StartupPage::Default => 0,
+            StartupPage::Last => 1,
+        }
+    }
+
+    /// The mode for a segment index (out of range falls back to Default).
+    pub fn from_index(index: usize) -> Self {
+        match index {
+            1 => StartupPage::Last,
+            _ => StartupPage::Default,
+        }
+    }
+}
+
 /// User settings persisted to disk
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserSettings {
     /// Last active section (0=Service, 1=Strategies, 2=Settings, 3=Diagnostics, 4=Logs)
     pub last_section: u8,
+    /// Which section opens at start; None in files written before the field
+    /// existed — they get the default (the start page), like a fresh install.
+    #[serde(default)]
+    pub startup_page: Option<StartupPage>,
     /// Dark mode preference (currently always true, but saved for future)
     pub dark_mode: bool,
     /// Appearance mode; None in files written before the field existed (they
@@ -65,6 +101,7 @@ impl Default for UserSettings {
     fn default() -> Self {
         Self {
             last_section: 0,
+            startup_page: Some(StartupPage::Default),
             dark_mode: true,
             // A fresh install follows the OS; the legacy bool stays for the
             // old readers of the file.
@@ -205,6 +242,7 @@ mod tests {
         
         let settings = UserSettings {
             last_section: 2,
+            startup_page: Some(StartupPage::Last),
             dark_mode: false,
             theme_mode: Some(ThemeMode::Light),
             window_width: 1024.0,
@@ -273,5 +311,34 @@ mod tests {
         // Out-of-range indices fall back to System.
         assert_eq!(ThemeMode::from_index(7), ThemeMode::System);
         assert_eq!(ThemeMode::LABELS.len(), 3);
+    }
+
+    #[test]
+    fn test_startup_page_serialization_and_migration() {
+        // serde: lowercase strings, like ThemeMode.
+        assert_eq!(serde_json::to_string(&StartupPage::Default).unwrap(), "\"default\"");
+        assert_eq!(serde_json::to_string(&StartupPage::Last).unwrap(), "\"last\"");
+        // A file written before the field existed (None) gets the default —
+        // the start page — like a fresh install.
+        let legacy = r#"{"last_section": 2, "dark_mode": true, "window_width": 900.0, "window_height": 650.0}"#;
+        let settings: UserSettings = serde_json::from_str(legacy).unwrap();
+        assert_eq!(settings.startup_page, None);
+        assert_eq!(settings.startup_page.unwrap_or_default(), StartupPage::Default);
+        // Roundtrip keeps an explicit choice.
+        let mut s = UserSettings::default();
+        s.startup_page = Some(StartupPage::Last);
+        let json = serde_json::to_string(&s).unwrap();
+        let back: UserSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.startup_page, Some(StartupPage::Last));
+    }
+
+    #[test]
+    fn test_startup_page_index_roundtrip() {
+        for mode in [StartupPage::Default, StartupPage::Last] {
+            assert_eq!(StartupPage::from_index(mode.index()), mode);
+        }
+        // Out-of-range indices fall back to Default.
+        assert_eq!(StartupPage::from_index(9), StartupPage::Default);
+        assert_eq!(StartupPage::LABELS.len(), 2);
     }
 }
