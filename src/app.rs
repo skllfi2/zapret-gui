@@ -153,7 +153,7 @@ pub fn fetch_os_info() -> String {
     cmd.creation_flags(CREATE_NO_WINDOW);
     match cmd.args(["query", key]).output() {
         Ok(output) if output.status.success() => {
-            parse_os_info(&String::from_utf8_lossy(&output.stdout))
+            parse_os_info(&crate::console::decode_output(&output.stdout))
         }
         _ => "Windows".to_string(),
     }

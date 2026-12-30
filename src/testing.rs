@@ -18,6 +18,7 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::console::decode_output;
 use crate::zapret::strategy::Strategy;
 
 #[cfg(windows)]
@@ -506,8 +507,8 @@ fn run_capture(program: &str, args: &[&str]) -> (i32, String, String) {
     match cmd.output() {
         Ok(o) => (
             o.status.code().unwrap_or(-1),
-            String::from_utf8_lossy(&o.stdout).into_owned(),
-            String::from_utf8_lossy(&o.stderr).into_owned(),
+            decode_output(&o.stdout),
+            decode_output(&o.stderr),
         ),
         Err(e) => (-1, String::new(), format!("spawn error: {}", e)),
     }

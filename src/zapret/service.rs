@@ -1,5 +1,7 @@
 use std::process::Command;
 
+use crate::console::decode_output;
+
 /// CREATE_NO_WINDOW flag for suppressing console windows on Windows
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -43,8 +45,8 @@ impl ServiceAdapter {
             .map_err(|e| ServiceError::Sc(e))?;
 
         let result = CommandOutput {
-            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+            stdout: decode_output(&output.stdout),
+            stderr: decode_output(&output.stderr),
             success: output.status.success(),
         };
 
@@ -71,8 +73,8 @@ impl ServiceAdapter {
             .map_err(|e| ServiceError::Sc(e))?;
 
         let result = CommandOutput {
-            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+            stdout: decode_output(&output.stdout),
+            stderr: decode_output(&output.stderr),
             success: output.status.success(),
         };
 
@@ -99,7 +101,7 @@ impl ServiceAdapter {
             .map_err(|e| ServiceError::Sc(e))?;
 
         if output.status.success() {
-            let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+            let stdout = decode_output(&output.stdout);
             Ok(ServiceStatus::from_sc_query(&stdout))
         } else {
             // Service doesn't exist
@@ -120,8 +122,8 @@ impl ServiceAdapter {
             .map_err(|e| ServiceError::Sc(e))?;
 
         let result = CommandOutput {
-            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+            stdout: decode_output(&output.stdout),
+            stderr: decode_output(&output.stderr),
             success: output.status.success(),
         };
 
@@ -145,8 +147,8 @@ impl ServiceAdapter {
             .map_err(|e| ServiceError::Sc(e))?;
 
         let result = CommandOutput {
-            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+            stdout: decode_output(&output.stdout),
+            stderr: decode_output(&output.stderr),
             success: output.status.success(),
         };
 
@@ -173,7 +175,7 @@ impl ServiceAdapter {
             .map_err(|e| ServiceError::Sc(e))?;
 
         if output.status.success() {
-            let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+            let stdout = decode_output(&output.stdout);
             
             // Parse the output to extract the strategy value
             // Format: "    zapret-discord-youtube    REG_SZ    <strategy>"
@@ -212,7 +214,7 @@ impl ServiceAdapter {
         } else {
             Err(ServiceError::Sc(std::io::Error::new(
                 std::io::ErrorKind::Other,
-                String::from_utf8_lossy(&output.stderr).to_string(),
+                decode_output(&output.stderr),
             )))
         }
     }
@@ -279,8 +281,8 @@ impl std::error::Error for ServiceError {}
 /// admin rights). Take whichever stream carries text, falling back to the
 /// exit code.
 fn sc_failure_error(output: &std::process::Output) -> ServiceError {
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let stdout = decode_output(&output.stdout).trim().to_string();
+    let stderr = decode_output(&output.stderr).trim().to_string();
     let detail = if !stderr.is_empty() {
         stderr
     } else if !stdout.is_empty() {

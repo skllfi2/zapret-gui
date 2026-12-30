@@ -1,5 +1,7 @@
 use std::process::{Child, Command, Stdio};
 
+use crate::console::decode_output;
+
 /// Adapter for running zapret processes (winws2.exe, service.bat, etc.)
 pub struct ProcessAdapter {
     bin_path: String,
@@ -20,8 +22,8 @@ impl ProcessAdapter {
             .map_err(|e| ProcessError::Spawn(e))?;
 
         Ok(ProcessOutput {
-            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+            stdout: decode_output(&output.stdout),
+            stderr: decode_output(&output.stderr),
             success: output.status.success(),
         })
     }
@@ -50,8 +52,8 @@ impl ProcessAdapter {
             .map_err(|e| ProcessError::Spawn(e))?;
 
         Ok(ProcessOutput {
-            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+            stdout: decode_output(&output.stdout),
+            stderr: decode_output(&output.stderr),
             success: output.status.success(),
         })
     }
