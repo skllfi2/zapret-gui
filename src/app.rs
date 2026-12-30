@@ -233,6 +233,9 @@ pub struct AppState {
     pub diagnostics_report: Option<DiagnosticsReport>,
     /// Fold state for the raw diagnostics output disclosure (session-only).
     pub diag_raw_open: bool,
+    /// The quick fix awaiting confirmation in the modal (set by the «Быстрое
+    /// исправление» button on a problem row; the modal applies or cancels it).
+    pub pending_fix: Option<crate::fixes::QuickFix>,
     /// Strategy chooser modal open state (session-only): «Выбрать стратегию»
     /// on the Strategies page opens it; a click on a list row selects the
     /// strategy and closes the modal.

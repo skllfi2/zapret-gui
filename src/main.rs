@@ -229,6 +229,7 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     views::mount_update_modal(s, p, &mut layer);
     views::mount_list_editor_modal(s, p, &mut layer);
     views::mount_strategy_picker_modal(s, p, &mut layer, win);
+    views::mount_quick_fix_modal(s, p, &mut layer);
     views::mount_command_palette(s, p, &mut layer);
     ToastOverlay::new(&s.toasts, |s: &mut AppState| &mut s.toasts)
         .on_action(|_s: &mut AppState, _toast_id, _action_id, _tx| {

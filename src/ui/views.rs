@@ -940,12 +940,26 @@ pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme, wi
             };
             let advice = crate::diagnostics::problem_advice(&check.name)
                 .unwrap_or("Подробности — в «Подробном выводе» ниже.");
-            section = section.row(
-                SettingsRow::new(format!("diag-problem-{}", i), check.name.clone())
-                    .tag(StatusPill::new(label).tone(ctone).compact(true).build(p))
-                    .description(advice)
-                    .build(p),
-            );
+            let mut row = SettingsRow::new(format!("diag-problem-{}", i), check.name.clone())
+                .tag(StatusPill::new(label).tone(ctone).compact(true).build(p))
+                .description(advice);
+            // One-click fix behind a confirmation modal — only for checks with
+            // an automatable one; the by-hand checks (move the app, DoH,
+            // binaries) get no button, their advice is the instruction.
+            if let Some(fix) = crate::fixes::available(&check.name) {
+                row = row.control(
+                    Button::new("Быстрое исправление")
+                        .tone(ButtonTone::Neutral)
+                        .size(ButtonSize::Small)
+                        .key(format!("quick-fix-{}", i))
+                        .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+                            s.pending_fix = Some(fix.clone());
+                            tx.instant();
+                        })
+                        .build(p),
+                );
+            }
+            section = section.row(row.build(p));
         }
 
         // The passed checks as one compact list of names.
@@ -1375,6 +1389,69 @@ pub fn mount_strategy_picker_modal(s: &AppState, p: Paint, layer: &mut Vec<El>, 
         .click_outside(true)
         .on_close(|s: &mut AppState| {
             s.strategy_picker_open = false;
+        })
+        .mount(p, layer);
+}
+
+/// Mount the quick-fix confirmation modal: exactly what will run (commands and
+/// side effects), an admin warning when the app isn't elevated, and Apply —
+/// which runs the fix and immediately re-runs the diagnostics so the results
+/// tell whether it worked.
+pub fn mount_quick_fix_modal(s: &AppState, p: Paint, layer: &mut Vec<El>) {
+    let Some(fix) = s.pending_fix.clone() else {
+        return;
+    };
+    let mut description = fix.explanation.to_string();
+    if fix.needs_admin && !s.is_admin {
+        description.push_str(
+            "\n\nПриложение запущено не от администратора — команда, скорее всего, завершится отказом в доступе. Нажмите «Повысить права» в верхней панели, дождитесь перезапуска и повторите исправление.",
+        );
+    }
+
+    let cancel_btn = Button::new("Отмена")
+        .tone(ButtonTone::Ghost)
+        .key("quick-fix-cancel")
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+            s.pending_fix = None;
+            tx.instant();
+        })
+        .build(p);
+
+    let apply_btn = Button::new("Применить")
+        .tone(ButtonTone::Primary)
+        .key("quick-fix-apply")
+        .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+            s.pending_fix = None;
+            match crate::fixes::apply(&fix.check) {
+                Ok(result) => {
+                    s.toasts.push(Toast::success(format!("Исправление: {}", result)), tx);
+                    // Re-run the diagnostics so the results reflect reality.
+                    s.run_diagnostics();
+                }
+                Err(e) => {
+                    s.toasts
+                        .push(Toast::danger("Исправление не сработало").description(e), tx);
+                }
+            }
+            tx.instant();
+        })
+        .build(p);
+
+    let panel = ModalPanel::alert(
+        "quick-fix",
+        format!("Быстрое исправление: {}", fix.title),
+        ModalWidth::Medium,
+    )
+    .description(description)
+    .button(cancel_btn)
+    .button(apply_btn)
+    .build(p);
+
+    ModalSheet::new("quick-fix-sheet", panel)
+        .bounds(ScrimBounds::Window)
+        .click_outside(true)
+        .on_close(|s: &mut AppState| {
+            s.pending_fix = None;
         })
         .mount(p, layer);
 }
