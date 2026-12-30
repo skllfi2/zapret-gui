@@ -9,11 +9,13 @@
 #   powershell -ExecutionPolicy Bypass -File tools\make-release.ps1                 # tag v<cargo version>
 #   powershell -ExecutionPolicy Bypass -File tools\make-release.ps1 -Tag v0.2.0     # explicit tag
 #   powershell -ExecutionPolicy Bypass -File tools\make-release.ps1 -Notes "changelog..."
+#   powershell -ExecutionPolicy Bypass -File tools\make-release.ps1 -NotesFile notes.md
 
 param(
     [string]$Tag = "",
     [string]$Title = "",
-    [string]$Notes = ""
+    [string]$Notes = "",
+    [string]$NotesFile = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -26,6 +28,14 @@ $version = "0.0.0"
 if ($cargo -match '(?m)^version\s*=\s*"([^"]+)"') { $version = $matches[1] }
 if (-not $Tag) { $Tag = "v$version" }
 if (-not $Title) { $Title = "Zapret GUI $Tag" }
+if (-not $Notes -and $NotesFile) {
+    # Read the notes from a separate file with EXPLICIT UTF-8: Windows PowerShell
+    # 5.1 decodes BOM-less .ps1 sources as ANSI, so Cyrillic in a here-string
+    # inside the script turns into mojibake — v0.2.0 shipped broken release
+    # notes that way. A UTF-8 file read with -Encoding UTF8 round-trips.
+    if (-not (Test-Path $NotesFile)) { Write-Host "error: NotesFile not found: $NotesFile"; exit 1 }
+    $Notes = Get-Content -Raw -Encoding UTF8 $NotesFile
+}
 if (-not $Notes) { $Notes = "Zapret GUI $Tag" }
 
 Write-Host "==> Release $Tag (version $version)"
