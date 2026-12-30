@@ -235,6 +235,13 @@ pub struct AppState {
     pub editing_list: EditingList,
     pub editing_buffer: TextEdit,
     pub list_dirty: bool,
+    // Settings disclosure fold states (session-only, like `sidebar_open`): the
+    // secondary settings clusters fold behind animated `SettingsDisclosure`s
+    // whose summaries carry their status while closed.
+    pub updates_open: bool,
+    pub fakes_open: bool,
+    pub lists_open: bool,
+    pub logs_open: bool,
     // P1: Updates
     pub auto_update_enabled: bool,
     // P2: YouTube WS (the original's four modes, persisted in utils\youtube_ws.enabled)
@@ -419,6 +426,11 @@ impl AppState {
 
         // Theme: resolve the runtime dark preference from persisted settings
         state.dark = Some(state.settings.dark_mode);
+
+        // Disclosure folds: the two action-oriented clusters start open, the
+        // advanced/diagnostic ones folded (their summaries carry the status).
+        state.updates_open = true;
+        state.lists_open = true;
 
         // Clean up the replaced binary of a previous program self-update
         ProgramUpdater::cleanup_old_binary();

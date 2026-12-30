@@ -10,8 +10,8 @@ use crate::zapret::settings::{GameFilterMode, YoutubeWsMode};
 use rune::{ChromeInsets, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune::tok::type_;
 use anomaly_rune_ui::{
-    Paint, SettingsSection, SettingsRow, StatusPill, Tone, Toast, ConfirmButton, Callout,
-    ModalPanel, ModalSheet, ModalWidth, ScrimBounds, AboutPane,
+    Paint, SettingsDisclosure, SettingsSection, SettingsRow, StatusPill, Tone, Toast,
+    ConfirmButton, Callout, ModalPanel, ModalSheet, ModalWidth, ScrimBounds, AboutPane,
     Channel, CommandPalette, PaletteItem, NavItem, SettingsShell, Segmented,
     Button, ButtonTone, ButtonSize, Picker, PickerOption, SIDEBAR_SPRING, SurfaceLevel,
 };
@@ -25,30 +25,39 @@ fn hover_color(_base: Color) -> Color {
 }
 
 /// Build loading indicator if loading is active
-fn build_loading_indicator(s: &AppState, t: rune::tok::Theme) -> El {
+fn build_loading_indicator(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
     if !s.loading {
         return el().key("no-loading");
     }
-    
-    row()
+    // Animated ring — the kit Loader (a third-arc turning once per 900 ms) —
+    // instead of the old static refresh glyph: the motion says "work in flight"
+    // while the message says what. While an async update apply is
+    // downloading/staging, an indeterminate sweep bar shows the transfer.
+    let applying = s.binary_apply_rx.is_some() || s.program_apply_rx.is_some();
+    let mut card = col()
         .key("loading-indicator")
         .w_full()
-        .h(40.0)
         .fill(t.card)
         .radius(8.0)
         .px(16.0)
-        .center_y()
-        .gap(12.0)
-        .child(
-            icon(&icons::REFRESH, 16.0)
-                .color(t.text)
-                .a11y_hidden(),
-        )
-        .child(
-            text(&s.loading_message)
-                .font(type_::BODY)
-                .color(t.text_secondary)
-        )
+        .py(10.0)
+        .gap(10.0);
+    card = card.child(
+        row()
+            .key("loading-row")
+            .gap(12.0)
+            .center_y()
+            .child(rune_kit::Loader::new().size(16.0).build(p.k))
+            .child(
+                text(&s.loading_message)
+                    .font(type_::BODY)
+                    .color(t.text_secondary),
+            ),
+    );
+    if applying {
+        card = card.child(rune_kit::Progress::new(None).essential(true).build(p.k));
+    }
+    card
 }
 
 /// Build error message if error is present (using Callout for polished styling)
@@ -157,7 +166,7 @@ pub fn build_service_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> El 
 
     col()
         .gap(16.0)
-        .child(build_loading_indicator(s, t))
+        .child(build_loading_indicator(s, p, t))
         .child(build_error_message(s, p, t))
         .child(service_section.build(p))
         .child(
@@ -338,7 +347,7 @@ pub fn build_strategies_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
 
     col()
         .gap(16.0)
-        .child(build_loading_indicator(s, t))
+        .child(build_loading_indicator(s, p, t))
         .child(build_error_message(s, p, t))
         .child(strategy_section.build(p))
         .child(search)
@@ -601,53 +610,77 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
                 .wrap()
         );
 
-    let logs_section = SettingsSection::new("logs", "Журнал событий")
-        .row(
-            SettingsRow::new("logs-info", "Информация")
-                .description(format!("Записей в журнале: {}", s.logs.len()))
-                .build(p),
-        );
-
-    // Lists: the editing cluster gets its own section header — every other
-    // block on this page has one; the cluster used to float headerless.
-    let lists_section = SettingsSection::new("lists", "Списки")
+    // Lists and the journal fold behind animated disclosures (the AppWatch
+    // settings pattern on the design layer's own spring): summaries carry the
+    // state while closed ("3 файла", "Записей: N"), the old sections' content
+    // becomes the fold's rows.
+    let lists_disclosure = SettingsDisclosure::new("lists-fold", "Списки", s.lists_open)
+        .icon(&icons::FILE_DOCUMENT)
+        .summary("3 файла")
+        .on_toggle(|s: &mut AppState| s.lists_open = !s.lists_open)
         .row(
             SettingsRow::new("lists-info", "Файлы списков")
                 .description("list-general.txt, list-exclude.txt, ipset-all.txt — кнопка «Редактировать» открывает окно правки; файлы хранятся в lists/ рядом с приложением")
                 .build(p),
-        );
+        )
+        .row(
+            row()
+                .key("lists-edit-row")
+                .w_full()
+                .gap(12.0)
+                .px(16.0)
+                .py(10.0)
+                .child(edit_general_btn)
+                .child(edit_exclude_btn)
+                .child(edit_ipset_btn),
+        )
+        .row(
+            row()
+                .key("lists-refresh-row")
+                .w_full()
+                .gap(12.0)
+                .px(16.0)
+                .py(10.0)
+                .child(reload_lists_btn)
+                .child(update_ipset_btn)
+                .child(update_hosts_btn),
+        )
+        .build(p);
+
+    let logs_disclosure = SettingsDisclosure::new("logs-fold", "Журнал событий", s.logs_open)
+        .icon(&icons::BULLET_LIST)
+        .summary(format!("Записей: {}", s.logs.len()))
+        .on_toggle(|s: &mut AppState| s.logs_open = !s.logs_open)
+        .row(
+            col()
+                .key("logs-display-row")
+                .w_full()
+                .px(16.0)
+                .py(10.0)
+                .child(logs_display),
+        )
+        .row(
+            row()
+                .key("logs-actions-row")
+                .w_full()
+                .gap(12.0)
+                .px(16.0)
+                .py(10.0)
+                .child(clear_logs_btn)
+                .child(copy_logs_btn),
+        )
+        .build(p);
 
     col()
         .gap(16.0)
-        .child(build_loading_indicator(s, t))
+        .child(build_loading_indicator(s, p, t))
         .child(build_error_message(s, p, t))
         .child(program_section.build(p))
         .child(filters_section.build(p))
         .child(build_binary_updates_section(s, p, t))
         .child(build_active_fakes_section(s, p, layer))
-        .child(lists_section.build(p))
-        .child(
-            row()
-                .gap(12.0)
-                .child(edit_general_btn)
-                .child(edit_exclude_btn)
-                .child(edit_ipset_btn)
-        )
-        .child(reload_lists_btn)
-        .child(
-            row()
-                .gap(12.0)
-                .child(update_ipset_btn)
-                .child(update_hosts_btn)
-        )
-        .child(logs_section.build(p))
-        .child(
-            row()
-                .gap(12.0)
-                .child(clear_logs_btn)
-                .child(copy_logs_btn)
-        )
-        .child(logs_display)
+        .child(lists_disclosure)
+        .child(logs_disclosure)
 }
 
 /// The active fake blobs section — the original's "Replace Active Fakes"
@@ -708,7 +741,10 @@ fn build_active_fakes_section(s: &AppState, p: Paint, layer: &mut Vec<El>) -> El
         })
         .build(p);
 
-    let fakes_section = SettingsSection::new("active-fakes", "Активные фейки")
+    SettingsDisclosure::new("active-fakes-fold", "Активные фейки", s.fakes_open)
+        .icon(&icons::EYE)
+        .summary("Discord UDP · GameFilter UDP")
+        .on_toggle(|s: &mut AppState| s.fakes_open = !s.fakes_open)
         .row(fake_row(
             "discord-fake",
             "Discord UDP",
@@ -726,12 +762,16 @@ fn build_active_fakes_section(s: &AppState, p: Paint, layer: &mut Vec<El>) -> El
             &s.game_fake_picker,
             p,
             layer,
-        ));
-
-    col()
-        .gap(16.0)
-        .child(fakes_section.build(p))
-        .child(refresh_btn)
+        ))
+        .row(
+            row()
+                .key("refresh-fakes-row")
+                .w_full()
+                .px(16.0)
+                .py(10.0)
+                .child(refresh_btn),
+        )
+        .build(p)
 }
 
 /// The strategy test panel: test-kind and scope pickers, the run's status
@@ -861,9 +901,32 @@ fn build_strategy_tests_panel(s: &AppState, p: Paint, t: rune::tok::Theme) -> El
             )
     };
 
+    // Live progress while the battery runs: determinate once the worker
+    // reports [i/n], indeterminate until the first progress event lands.
+    let progress_bar = if s.test_running {
+        let frac = s
+            .test_progress
+            .as_ref()
+            .map(|pr| pr.index as f32 / pr.total.max(1) as f32);
+        let value_text = s
+            .test_progress
+            .as_ref()
+            .map(|pr| format!("{}/{}", pr.index, pr.total))
+            .unwrap_or_else(|| "…".to_string());
+        rune_kit::Progress::new(frac)
+            .label("Ход проверки")
+            .show_value()
+            .value_text(value_text)
+            .essential(true)
+            .build(p.k)
+    } else {
+        el().key("no-test-progress")
+    };
+
     col()
         .gap(16.0)
         .child(tests_section.build(p))
+        .child(progress_bar)
         .child(
             row()
                 .gap(12.0)
@@ -913,7 +976,7 @@ pub fn build_diagnostics_section(s: &AppState, p: Paint, t: rune::tok::Theme) ->
 
     col()
         .gap(16.0)
-        .child(build_loading_indicator(s, t))
+        .child(build_loading_indicator(s, p, t))
         .child(build_error_message(s, p, t))
         .child(diagnostics_section.build(p))
         .child(run_diagnostics_btn)
@@ -992,24 +1055,41 @@ fn build_binary_updates_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
         })
         .build(p.k);
 
-    let updates_section = SettingsSection::new("binary-updates", "Обновления бинарников")
-        .row(
-            SettingsRow::new("update-status", "Статус")
-                .description(status_text)
-                .build(p),
-        )
-        .row(
-            SettingsRow::new("auto-update", "Автообновление")
-                .description("Фоновая проверка при запуске; результат — в статусе и журнале")
-                .control(auto_update_switch)
-                .build(p),
-        );
-
-    col()
-        .gap(16.0)
-        .child(updates_section.build(p))
-        .child(check_updates_btn)
-        .child(updates_list)
+    // Animated disclosure fold (AppWatch's settings pattern, on the design
+    // layer's own spring): the summary carries the check status while closed,
+    // so the result is visible without opening it; the rows keep the old
+    // section's content.
+    let mut disclosure = SettingsDisclosure::new(
+        "binary-updates-fold",
+        "Обновления бинарников",
+        s.updates_open,
+    )
+    .icon(&icons::OUTLINE_LIST_CHANGELOG)
+    .summary(status_text.clone())
+    .on_toggle(|s: &mut AppState| s.updates_open = !s.updates_open)
+    .row(
+        SettingsRow::new("update-status", "Статус")
+            .description(status_text)
+            .build(p),
+    )
+    .row(
+        SettingsRow::new("auto-update", "Автообновление")
+            .description("Фоновая проверка при запуске; результат — в статусе и журнале")
+            .control(auto_update_switch)
+            .build(p),
+    )
+    .row(
+        row()
+            .key("check-updates-row")
+            .w_full()
+            .px(16.0)
+            .py(10.0)
+            .child(check_updates_btn),
+    );
+    if !s.available_updates.is_empty() {
+        disclosure = disclosure.row(updates_list);
+    }
+    disclosure.build(p)
 }
 
 /// Mount the update-confirmation modal when a binary update is pending.
