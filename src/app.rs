@@ -515,6 +515,7 @@ impl AppState {
         // Install-on-quit for a staged program update is on by default (T-039
         // signing pending; the flow is documented in the repo).
         state.install_on_quit = true;
+        state.auto_update_enabled = true;
         state.sound_effects_enabled = true;
         state.sound_service = Some(SoundService::new());
 

@@ -347,7 +347,13 @@ pub fn poll_frame(s: &mut AppState, _dt: f64, tx: &mut Tx) -> bool {
 }
 
 /// `App::on_quit_cleanup` — passive install-on-quit before exit.
-pub fn quit_cleanup(_s: &mut AppState, cleanup: rune::QuitCleanup, _tx: &mut Tx) {
+///
+/// Spawns the `--apply-update` helper (no relaunch) so a staged update swaps
+/// the install root before the process exits.
+pub fn quit_cleanup(s: &mut AppState, cleanup: rune::QuitCleanup, _tx: &mut Tx) {
+    if let Some(u) = s.updater.as_mut() {
+        u.quitting();
+    }
     cleanup.finish();
 }
 
