@@ -12,3 +12,4 @@ shortcut_basename = "Zapret GUI"
 schemes = ["zapret-gui"]
 formats = ["win-setup"]
 sign = false
+icon = "assets/zapret-gui.ico"

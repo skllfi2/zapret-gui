@@ -55,7 +55,8 @@ $bundleArgs = @(
     "bundle",
     "--manifest-path", "Cargo.toml",
     "--bin-path", $exe,
-    "--format", "win-setup"
+    "--format", "win-setup",
+    "--icon", (Join-Path $root "assets\zapret-gui.ico")
 )
 if ($DryRun) { $bundleArgs += "--dry-run" }
 
