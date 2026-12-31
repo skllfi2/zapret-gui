@@ -20,6 +20,18 @@ jobs:
       - name: Build release
         run: cargo build --release
 
+      - name: Install rune CLI
+        shell: pwsh
+        run: |
+          $runeCmd = Get-Command "rune" -ErrorAction SilentlyContinue
+          if (-not $runeCmd) {
+            Write-Host "rune CLI not found. Installing from git (canonical rev)..." -ForegroundColor Yellow
+            & cargo install --git https://github.com/anomalyco/rune --rev 08f34d9e8789480cb0285aad6dedb102ddcc7a0d rune-cli --force
+            if ($LASTEXITCODE -ne 0) { throw "Failed to install rune-cli!" }
+          }
+          & rune --list | Select-String "bundle" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "rune bundle command not available!" }
+
       - name: Build installer (rune bundle win-setup)
         shell: pwsh
         run: .\tools\make-setup.ps1
