@@ -97,7 +97,22 @@ fn main() {
         }
     }
 
+    // Embed the app icon into the exe: Rune does not load the executable's icon
+    // by itself (see its app_icon docs), so without a resource the window falls
+    // back to the default Windows icon in the taskbar, Alt-Tab and Explorer.
+    // Warn, not fail: a machine without the SDK's rc.exe still builds — the
+    // icon just stays the default one.
+    #[cfg(windows)]
+    {
+        let mut res = winresource::WindowsResource::new();
+        res.set_icon("assets/zapret-gui.ico");
+        if let Err(e) = res.compile() {
+            println!("cargo:warning=Failed to embed app icon: {e}");
+        }
+    }
+
     println!("cargo:rerun-if-changed=zapret/");
+    println!("cargo:rerun-if-changed=assets/zapret-gui.ico");
 }
 
 /// The profile directory (`target/debug`, `target/release`, …) the build

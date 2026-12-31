@@ -5,6 +5,8 @@ use rune::tok;
 use anomaly_rune_ui::{Paint, DensityProfile, ToastOverlay};
 use zapret_gui::ui::views;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(target_os = "windows")]
+use rune::WindowOptions;
 #[cfg(windows)]
 use std::time::Duration;
 
@@ -250,12 +252,40 @@ fn main() {
         ThemeMode::Light => ColorScheme::Light,
         ThemeMode::Dark => ColorScheme::Dark,
     };
-    let app = App::new(spec)
+    // The app icon, always present: build.rs embeds assets/zapret-gui.ico into the
+    // exe (Explorer, shortcuts, and the window-icon fallback), and this sets the
+    // window icon directly — taskbar, Alt-Tab and Rune's titlebar — so the icon is
+    // there even where resource embedding was unavailable. Windows wants PNG/JPEG,
+    // best square 256 px+: this is the 256×256 PNG entry of the .ico, kept as a
+    // sibling asset. A failure here is a warning, never a crash — the exe resource
+    // still applies.
+    if let Err(e) = rune::set_app_icon(include_bytes!("../assets/zapret-gui.png")) {
+        eprintln!("app icon not set: {e}");
+    }
+
+    let mut app = App::new(spec)
         .color_scheme(initial_scheme)
         .global_shortcut("ctrl+alt+t", global_toggle_theme)
         .titlebar(Titlebar::new(views::TITLEBAR_H))
         .on_close(save_window_size)
         .centered();
+    // Windows «Windows 11 Style» (Fluent / Mica): the window is created transparent
+    // from the start so toggling the style in Settings never recreates the HWND —
+    // flipping the flag is a pure DWM attribute change (`Tx::set_window_backdrop`)
+    // plus a palette swap in the view, both instant. With the style off the view
+    // paints the standard opaque theme over the transparent surface, so the window
+    // looks exactly like a plain opaque one. Rune owns the whole platform half:
+    // the DirectComposition swap chain, `DWMWA_SYSTEMBACKDROP_TYPE`, the dark-mode
+    // tint sync and the opaque fallback on systems that cannot draw the material.
+    // The backdrop itself comes from the shared `win11::requested_backdrop` so the
+    // startup request and the Settings hot-toggle can never drift apart.
+    #[cfg(target_os = "windows")]
+    {
+        app = app.window_options(WindowOptions::default().transparent(true));
+        if persisted.win11_style {
+            app = app.window_backdrop(zapret_gui::win11::requested_backdrop(true));
+        }
+    }
 
     // Capture the AppHandle before the event loop blocks and store it in state
     // so the updater service (setup hook) can route quit consent through
@@ -284,8 +314,26 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     // `system_dark` current and requests a redraw when it changes), Light/Dark
     // are pinned. The cache feeds the theme toggles that get no Cx.
     let dark = s.resolved_dark(cx.system_dark());
-    let p = Paint::from_cx(cx, Some(dark), DensityProfile::Utility);
-    let t = tok::theme(dark);
+    // «Windows 11 Style»: the Fluent «layer on Mica» palettes apply only while the
+    // OS actually activated the backdrop — Windows 11 build 22621+, hardware GPU,
+    // transparent DirectComposition surface. Every other case (the flag off,
+    // Windows 10, WARP, a refused attribute) keeps the standard opaque theme, the
+    // safe fallback: `cx.window_backdrop()` never flips optimistically, it reports
+    // what DWM accepted.
+    #[cfg(target_os = "windows")]
+    let win11 = s.win11_style && cx.window_backdrop().is_active();
+    #[cfg(not(target_os = "windows"))]
+    let win11 = false;
+    let p = if win11 {
+        zapret_gui::win11::paint(dark, cx)
+    } else {
+        Paint::from_cx(cx, Some(dark), DensityProfile::Utility)
+    };
+    let t = if win11 {
+        zapret_gui::win11::theme(dark)
+    } else {
+        tok::theme(dark)
+    };
     RESOLVED_DARK.store(dark, Ordering::Relaxed);
 
     // Live window size: feeds the adaptive box heights (the sections with
@@ -305,7 +353,7 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     // room for them and the band's height follows the declared titlebar. The
     // sidebar-collapse toggle lives in it (OpenCode's Windows row keeps it there),
     // and so do the admin rights (shield mark / UAC button, trailing slot).
-    let band = views::build_titlebar_band(p, cx.chrome_insets(), s.sidebar.open, s.is_admin);
+    let band = views::build_titlebar_band(p, cx.chrome_insets(), s.sidebar.open, s.is_admin, win11);
 
     // The overlay layer is created first: the Settings shell pushes its
     // pickers' floating listboxes into it (the fakes section's Pickers), and
@@ -318,7 +366,7 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let shell = views::build_settings_shell(s, p, t, &mut layer, win);
     let shell_slot = col().key("shell-slot").w_full().grow(1.0).min_h(0.0)
         .child(shell)
-        .child(views::build_sidebar_toggle_mask(s, p));
+        .child(views::build_sidebar_toggle_mask(s, p, win11));
 
     let window = col().key("window-root").w_full().h_full().child(band).child(shell_slot);
 

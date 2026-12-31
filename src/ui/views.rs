@@ -631,7 +631,27 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
         );
     #[cfg(windows)]
     {
+        // «Windows 11 Style» (Fluent / Mica): the hot-toggle the ТЗ asks for — the
+        // DWM backdrop attribute flips through Rune (`Tx::set_window_backdrop`), the
+        // view swaps to the translucent palettes on the next frame, and the window's
+        // HWND is never recreated (it is created transparent from the start; see
+        // main.rs). Below Windows 11 22H2 the backdrop never activates and the view
+        // keeps the standard opaque theme on its own — the safe fallback.
         program_section = program_section
+            .row(
+                SettingsRow::new("win11-style", "Стиль Windows 11 (Mica)")
+                    .description("Полупрозрачный фон в стиле Fluent: системный материал Mica виден сквозь titlebar, сайдбар и панель окна. Требует Windows 11 22H2 или новее — на других версиях Windows эффект не включается")
+                    .switch_tx(s.win11_style, |s: &mut AppState, next: bool, tx: &mut Tx| {
+                        s.win11_style = next;
+                        tx.set_window_backdrop(crate::win11::requested_backdrop(next));
+                        if s.sound_effects_enabled {
+                            s.ui_sound(UiSound::Invoke);
+                        }
+                        s.save_settings();
+                        tx.instant();
+                    })
+                    .build(p),
+            )
             .row(
                 SettingsRow::new("sound-effects", "Звуковые эффекты")
                     .description("Звук при кликах, переключателях и открытии диалогов")
@@ -2255,7 +2275,12 @@ pub const TITLEBAR_H: f32 = 44.0;
 /// Desktop's Windows row); the admin-rights control sits in the trailing slot (left of
 /// the caption buttons); the bare stretch moves the window. `window_drag_thresholded`
 /// keeps a slight miss near the caption buttons from grabbing the window at once.
-pub fn build_titlebar_band(p: Paint, insets: ChromeInsets, sidebar_open: bool, is_admin: bool) -> El {
+///
+/// `win11` — the Win11 palette is active. There the titlebar keeps no sidebar-collapse
+/// button: the shell's own floating toggle (which carries its icon and rides the sidebar
+/// edge) is the one control — see [`build_sidebar_toggle_mask`]. The standard theme keeps
+/// the Desktop pattern (toggle here, shell's hidden under the mask).
+pub fn build_titlebar_band(p: Paint, insets: ChromeInsets, sidebar_open: bool, is_admin: bool, win11: bool) -> El {
     let name_row = row()
         .gap(8.0)
         .center_y()
@@ -2278,8 +2303,9 @@ pub fn build_titlebar_band(p: Paint, insets: ChromeInsets, sidebar_open: bool, i
     // Sidebar collapse lives in the titlebar — OpenCode Desktop's Windows row keeps
     // its sidebar toggle in it (leftmost leading item). Compact mode has no sidebar
     // to collapse, so the button is skipped there. The shell's own floating toggle
-    // is masked out — see build_sidebar_toggle_mask.
-    if !p.layout.compact_nav {
+    // is masked out — see build_sidebar_toggle_mask. Under Win11 the shell's toggle
+    // IS the control (icon included), so the titlebar keeps no button of its own.
+    if !p.layout.compact_nav && !win11 {
         bar = bar.leading(sidebar_toggle_button(p, sidebar_open));
     }
     bar.leading(name_row)
@@ -2377,9 +2403,19 @@ fn sidebar_toggle_button(p: Paint, open: bool) -> El {
 /// TOGGLE=28, TOGGLE_TOP=PANEL_INSET(8)+(HEADER_H(48)-28)/2=18,
 /// COLLAPSED_X=18+(85+16-18+32)-4-28=101, FloatingPanel sidebar_px.1=EDGE=2,
 /// ground(FloatingPanel)=bg_deep. The 2 pt pad covers the toggle's 2 pt focus ring.
-pub fn build_sidebar_toggle_mask(s: &AppState, p: Paint) -> El {
+///
+/// `win11` — the Win11 palette is active (the view gates it on the live backdrop). There
+/// no cover is painted at all: the shell's own floating toggle stays visible as the
+/// single sidebar-collapse control (icon included, riding the sidebar edge), and the
+/// titlebar keeps no button of its own — see [`build_titlebar_band`]. That also retires
+/// the constant-colour matching problem entirely: nothing has to blend into the
+/// (wallpaper-tinted) material.
+pub fn build_sidebar_toggle_mask(s: &AppState, p: Paint, win11: bool) -> El {
     if p.layout.compact_nav {
         return el().key("no-sidebar-mask");
+    }
+    if win11 {
+        return el().key("no-sidebar-mask-win11");
     }
     const TOGGLE: f32 = 28.0;
     const TOGGLE_TOP: f32 = 18.0;

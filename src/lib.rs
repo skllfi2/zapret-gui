@@ -13,4 +13,5 @@ pub mod updater_service;
 #[cfg(windows)]
 pub mod updater_ui;
 pub mod sound;
+pub mod win11;
 pub mod zapret;

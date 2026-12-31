@@ -91,6 +91,13 @@ pub struct UserSettings {
     /// [`UserSettings::theme_mode_or_legacy`]).
     #[serde(default)]
     pub theme_mode: Option<ThemeMode>,
+    /// Windows 11 style (Fluent / Mica): the translucent «layer on Mica» appearance
+    /// with the system backdrop. `#[serde(default)]` keeps files written before the
+    /// field existed loading as `false` (the standard opaque theme). Windows-only in
+    /// effect — the backdrop never activates below Windows 11 22H2 — and the toggle
+    /// is hidden on other platforms.
+    #[serde(default)]
+    pub win11_style: bool,
     /// Window width
     pub window_width: f32,
     /// Window height
@@ -106,6 +113,8 @@ impl Default for UserSettings {
             // A fresh install follows the OS; the legacy bool stays for the
             // old readers of the file.
             theme_mode: Some(ThemeMode::System),
+            // The standard opaque theme; «Windows 11 Style» is opt-in.
+            win11_style: false,
             window_width: 900.0,
             window_height: 650.0,
         }
@@ -231,6 +240,8 @@ mod tests {
         assert!(settings.dark_mode);
         // A fresh install follows the OS theme.
         assert_eq!(settings.theme_mode, Some(ThemeMode::System));
+        // The standard opaque theme; «Windows 11 Style» is opt-in.
+        assert!(!settings.win11_style);
         assert_eq!(settings.window_width, 900.0);
         assert_eq!(settings.window_height, 650.0);
     }
@@ -245,6 +256,7 @@ mod tests {
             startup_page: Some(StartupPage::Last),
             dark_mode: false,
             theme_mode: Some(ThemeMode::Light),
+            win11_style: true,
             window_width: 1024.0,
             window_height: 768.0,
         };
@@ -257,8 +269,26 @@ mod tests {
         assert_eq!(loaded.last_section, 2);
         assert!(!loaded.dark_mode);
         assert_eq!(loaded.theme_mode, Some(ThemeMode::Light));
+        assert!(loaded.win11_style);
         assert_eq!(loaded.window_width, 1024.0);
         assert_eq!(loaded.window_height, 768.0);
+    }
+
+    /// A settings file written before `win11_style` existed must load as the standard
+    /// opaque theme — the field defaults to `false` instead of failing to parse.
+    #[test]
+    fn test_win11_style_defaults_for_old_files() {
+        let legacy = r#"{
+  "last_section": 0,
+  "dark_mode": true,
+  "theme_mode": "system",
+  "window_width": 900.0,
+  "window_height": 650.0
+}"#;
+        let settings: UserSettings = serde_json::from_str(legacy).unwrap();
+        assert!(!settings.win11_style);
+        // And the default construct carries it too.
+        assert!(!UserSettings::default().win11_style);
     }
 
     #[test]

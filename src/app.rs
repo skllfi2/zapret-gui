@@ -359,6 +359,11 @@ pub struct AppState {
     pub sound_service: Option<SoundService>,
     /// Appearance mode: System (follow the OS theme, live) / Light / Dark.
     pub theme_mode: ThemeMode,
+    /// Windows 11 style (Fluent / Mica): the translucent «layer on Mica» appearance.
+    /// Session state mirroring `settings.win11_style`; the view applies the Win11
+    /// palette only while the OS actually activated the backdrop (Windows 11 22H2+),
+    /// so an unsupported system keeps the standard opaque theme on its own.
+    pub win11_style: bool,
     /// The live `AppHandle`, captured at startup so the updater service can
     /// route quit consent through `request_quit_then(QuitReason::Update)`.
     #[cfg(windows)]
@@ -507,6 +512,9 @@ impl AppState {
         // settings files without the field map their explicit dark_mode to
         // Light/Dark so an existing choice never silently becomes "follow".
         state.theme_mode = state.settings.theme_mode_or_legacy();
+        // Windows 11 style: the persisted flag (old files default to false). The
+        // backdrop itself is requested at window creation in main.rs.
+        state.win11_style = state.settings.win11_style;
 
         // Disclosure folds: the two action-oriented clusters start open, the
         // advanced/diagnostic ones folded (their summaries carry the status).
@@ -607,6 +615,7 @@ impl AppState {
         
         self.settings.theme_mode = Some(self.theme_mode);
         self.settings.startup_page = Some(self.startup_page);
+        self.settings.win11_style = self.win11_style;
         // Legacy bool: the pinned mode when one is chosen; System keeps the
         // last known value so the file stays coherent for old readers.
         self.settings.dark_mode = match self.theme_mode {
@@ -655,6 +664,7 @@ impl AppState {
         
         self.settings.theme_mode = Some(self.theme_mode);
         self.settings.startup_page = Some(self.startup_page);
+        self.settings.win11_style = self.win11_style;
         self.settings.dark_mode = match self.theme_mode {
             ThemeMode::Light => false,
             ThemeMode::Dark => true,
@@ -672,6 +682,9 @@ impl AppState {
                 self.settings = settings;
                 self.theme_mode = self.settings.theme_mode_or_legacy();
                 self.startup_page = self.settings.startup_page.unwrap_or_default();
+                // The backdrop itself follows the flag on the next toggle or at the
+                // next launch (this path has no `Tx` to hot-apply it with).
+                self.win11_style = self.settings.win11_style;
                 
                 // Restore active section per the imported startup behaviour
                 // (4 was the old standalone Logs page)
