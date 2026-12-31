@@ -5,6 +5,8 @@ use rune::tok;
 use anomaly_rune_ui::{Paint, DensityProfile, ToastOverlay};
 use zapret_gui::ui::views;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(windows)]
+use std::time::Duration;
 
 /// Application version
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -70,13 +72,44 @@ fn main() {
     // return immediately (see src/install.rs).
     zapret_gui::install::run_cli_if_asked();
 
+    // `--apply-update` supervisor handoff: the staged update swap + relaunch.
+    // Runs BEFORE the single-instance mutex so an update-initiated relaunch is
+    // never blocked by a running instance, and before any GUI/storage init; on a
+    // normal app launch it returns immediately without touching the filesystem
+    // or the registry (see src/install.rs for the win-install half).
+    #[cfg(windows)]
+    {
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+            .unwrap_or_default();
+        let exe_dir_for_product = exe_dir.clone();
+        rune_update::apply::run_if_asked_with(
+            rune_update::apply::ApplyHostConfig::new(move || {
+                // Data dir for apply receipts / quiet state; the supervisor
+                // stages the swap under the install root tracked by install.json.
+                zapret_gui::install::data_dir()
+            })
+            .with_windows(move || {
+                rune_update::windows::supervisor::SupervisorConfig {
+                    companion_dll: None,
+                    product: Some(zapret_gui::updater_service::product_spec(
+                        &exe_dir_for_product,
+                    )),
+                    registry_base: None,
+                    ..Default::default()
+                }
+            }),
+        );
+    }
+
     // Single-instance guard: a second launch focuses the running window and
     // exits instead of competing for the machine-wide zapret service (install /
     // stop / start, binary swaps, strategy tests that stop/start winws2). Placed
-    // AFTER run_cli_if_asked — which exits internally for every installer /
-    // uninstaller CLI action — so the self-update handoff (`--install-windows`)
-    // is never blocked by the guard, even while the copy it replaces still holds
-    // the mutex.
+    // AFTER run_cli_if_asked and run_if_asked_with — both exit internally for
+    // every installer / uninstaller / apply-update CLI action — so the self-
+    // update handoff is never blocked by the guard, even while the copy it
+    // replaces still holds the mutex.
     if !zapret_gui::single_instance::acquire() {
         zapret_gui::single_instance::focus_existing();
         return;
@@ -131,6 +164,13 @@ fn main() {
         if s.drain_program_apply(tx) {
             changed = true;
         }
+        // Drain the rune-update self-update service (toasts, handoff quit).
+        #[cfg(windows)]
+        {
+            if zapret_gui::updater_ui::poll_frame(s, now, tx) {
+                changed = true;
+            }
+        }
         changed
     }
 
@@ -183,13 +223,20 @@ fn main() {
         persisted.window_width.clamp(420.0, 3840.0),
         persisted.window_height.clamp(300.0, 2160.0),
     );
-    let spec = AppSpec::<AppState> {
+    let mut spec = AppSpec::<AppState> {
         fonts: rune_theme_opencode::FONTS,
         families: rune_theme_opencode::FAMILIES,
         poll: Some(poll),
         on_key: Some(on_key),
         ..AppSpec::new(APP_NAME, window_size, AppState::new, view)
     };
+    // Self-update service lifecycle: start with the app's Waker, drain worker
+    // messages every frame (Windows only). `setup` reads `s.app_handle`, which
+    // `.init()` below stores after `AppState::new()` constructs the state.
+    #[cfg(windows)]
+    {
+        spec.setup = Some(zapret_gui::updater_ui::setup);
+    }
 
     // Windows: no native titlebar — Rune draws its own frame with caption buttons
     // (minimize/maximize/close) over the trailing edge of the titlebar band, like
@@ -209,6 +256,25 @@ fn main() {
         .titlebar(Titlebar::new(views::TITLEBAR_H))
         .on_close(save_window_size)
         .centered();
+
+    // Capture the AppHandle before the event loop blocks and store it in state
+    // so the updater service (setup hook) can route quit consent through
+    // `request_quit_then(QuitReason::Update)`. `.init()` replaces the state
+    // constructor — we still run `AppState::new()` inside it.
+    let handle = app.handle();
+    let app = app.init(move || {
+        let mut state = AppState::new();
+        #[cfg(windows)]
+        {
+            state.app_handle = Some(handle.clone());
+        }
+        state
+    });
+
+    // Passive install-on-quit: before the process exits, spawn the
+    // `--apply-update` helper so a staged update swaps the install root.
+    #[cfg(windows)]
+    let app = app.on_quit_cleanup(Duration::from_secs(15), zapret_gui::updater_ui::quit_cleanup);
 
     app.run();
 }

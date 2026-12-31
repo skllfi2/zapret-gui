@@ -3,10 +3,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use rune::{TextEdit, Tx};
+use rune::{AppHandle, TextEdit, Tx};
 use anomaly_rune_ui::{
     PickerState, Toast, ToastHost, ConfirmState, PaletteState, SidebarState, ShellStyle,
 };
+#[cfg(windows)]
+use crate::updater_ui::AppUpdater;
+use crate::sound::{SoundService, UiSound};
 
 /// The two active fake blobs the strategies reference (`blob=ACTIVE_DISCORD` /
 /// `blob=ACTIVE_GAME` in the general*.bat command lines); the original's
@@ -232,7 +235,12 @@ pub enum DohAction {
 }
 
 /// Main application state
-#[derive(Debug, Default)]
+///
+/// `Debug` is deliberately not derived: `AppHandle` and the `AppUpdater` service
+/// handle do not implement `Debug`, and they carry no user-visible state worth
+/// printing. Tests construct and inspect fields directly rather than formatting
+/// the whole state.
+#[derive(Default)]
 pub struct AppState {
     pub active_section: Section,
     pub active_strategy: Option<String>,
@@ -293,6 +301,11 @@ pub struct AppState {
     pub logs_open: bool,
     // P1: Updates
     pub auto_update_enabled: bool,
+    /// Устанавливать завершённое обновление программы при выходе из приложения.
+    pub install_on_quit: bool,
+    /// Включены ли звуковые эффекты UI (клики, открытие/закрытие диалогов,
+    /// тост обновления). Default true.
+    pub sound_effects_enabled: bool,
     // P2: YouTube WS (the original's four modes, persisted in utils\youtube_ws.enabled)
     pub youtube_ws: YoutubeWsMode,
     // Strategies enumerated from the zapret root's *.bat files (the original's
@@ -338,8 +351,21 @@ pub struct AppState {
     pub program_update_status: ProgramUpdateStatus,
     // UI: toasts, theme, confirm state
     pub toasts: ToastHost,
+    /// Last status line surfaced by the updater service (Ready / DownloadRequired /
+    /// Error toasts). Shown in Settings → Программа.
+    pub status_message: Option<String>,
+    /// Звуковой сервис (WinUI3-паттерн). Лучшее-усилие: создание и вызовы не
+    /// блокируют UI; на не-Windows / без устройства звук молча отключён.
+    pub sound_service: Option<SoundService>,
     /// Appearance mode: System (follow the OS theme, live) / Light / Dark.
     pub theme_mode: ThemeMode,
+    /// The live `AppHandle`, captured at startup so the updater service can
+    /// route quit consent through `request_quit_then(QuitReason::Update)`.
+    #[cfg(windows)]
+    pub app_handle: Option<AppHandle<AppState>>,
+    /// The rune-update self-update service UI half (Windows only).
+    #[cfg(windows)]
+    pub updater: Option<AppUpdater>,
     /// Which section opens at start: Default (always «Служба») or Last (the
     /// one open when the app last closed).
     pub startup_page: StartupPage,
@@ -486,6 +512,11 @@ impl AppState {
         // advanced/diagnostic ones folded (their summaries carry the status).
         state.updates_open = true;
         state.lists_open = true;
+        // Install-on-quit for a staged program update is on by default (T-039
+        // signing pending; the flow is documented in the repo).
+        state.install_on_quit = true;
+        state.sound_effects_enabled = true;
+        state.sound_service = Some(SoundService::new());
 
         // Clean up the replaced binary of a previous program self-update
         ProgramUpdater::cleanup_old_binary();
@@ -1536,6 +1567,21 @@ impl AppState {
             "Auto-update check {}",
             if self.auto_update_enabled { "enabled" } else { "disabled" }
         ));
+    }
+
+    /// Whether a staged program update is installed when the app quits.
+    /// Persisted as part of settings in a later phase; defaults to true.
+    pub fn settings_install_on_quit(&self) -> bool {
+        true
+    }
+
+    /// Воспроизвести UI-звук (WinUI3-паттерн). Гейт по фону звука и наличию
+    /// сервиса; никогда не блокирует действие и не пробрасывает ошибки.
+    pub fn ui_sound(&self, sound: UiSound) {
+        let Some(snd) = self.sound_service.as_ref() else {
+            return;
+        };
+        let _ = snd.play_ui_sound(sound);
     }
 
     /// Update IPSet list from the official repository. `Err` carries the user-

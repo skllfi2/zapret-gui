@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  release:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release
+        run: cargo build --release
+
+      - name: Build installer (rune bundle win-setup)
+        shell: pwsh
+        run: .\tools\make-setup.ps1
+
+      - name: Stage release artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target\release\zapret-gui.exe dist\ -Force
+          Get-ChildItem target\bundle -Filter "*setup*.exe" | Select-Object -First 1 |
+            ForEach-Object { Copy-Item $_.FullName dist\ -Force }
+          Get-ChildItem dist
+
+      - name: Generate latest.json manifest
+        shell: pwsh
+        run: .\scripts\make-manifest.ps1
+
+      - name: Create / update GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = (git describe --tags --abbrev=0).TrimStart("v")
+          if ($null -eq (gh release view $tag --json id -q .id 2>$null)) {
+            gh release create "v$tag" dist\zapret-gui.exe dist\zapret-gui-windows-x86_64-setup.exe `
+              --title "Zapret GUI v$tag" --notes "Zapret GUI v$tag" 2>$null | Out-Null
+          }
+
+      - name: Upload latest.json as release asset
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = (git describe --tags --abbrev=0).TrimStart("v")
+          gh release upload "v$tag" dist\latest.json --clobber

@@ -10,6 +10,10 @@ use crate::testing::TestKind;
 use std::sync::atomic::Ordering;
 use crate::updater::{applicable_update_size, is_owned_install, ProgramUpdateStatus};
 use crate::zapret::settings::{GameFilterMode, YoutubeWsMode};
+#[cfg(windows)]
+use crate::updater_service::UpdatePhase;
+#[cfg(windows)]
+use crate::sound::UiSound;
 use rune::{ChromeInsets, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune::tok::type_;
 use anomaly_rune_ui::{
@@ -606,7 +610,7 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
             .build(p)
     };
 
-    let program_section = SettingsSection::new("program", "Программа")
+    let mut program_section = SettingsSection::new("program", "Программа")
         .row(
             SettingsRow::new("theme", "Тема оформления")
                 .description(theme_desc)
@@ -625,6 +629,58 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
                 .control(program_update_control)
                 .build(p),
         );
+    #[cfg(windows)]
+    {
+        program_section = program_section
+            .row(
+                SettingsRow::new("sound-effects", "Звуковые эффекты")
+                    .description("Звук при кликах, переключателях и открытии диалогов")
+                    .control(
+                        Switch::new(s.sound_effects_enabled)
+                            .web()
+                            .key("toggle-sound-effects")
+                            .on_toggle_tx(|s: &mut AppState, tx: &mut Tx| {
+                                s.sound_effects_enabled = !s.sound_effects_enabled;
+                                if s.sound_effects_enabled {
+                                    s.ui_sound(UiSound::Invoke);
+                                }
+                                tx.instant();
+                            })
+                            .build(p.k),
+                    )
+                    .build(p),
+            )
+            .row(
+                SettingsRow::new("test-sound", "Проверка звука")
+                    .description("Воспроизвести системный звук уведомления")
+                    .control(
+                        Button::new("Проверить звук")
+                            .tone(ButtonTone::Neutral)
+                            .size(ButtonSize::Small)
+                            .key("test-sound")
+                            .help("Воспроизвести системный звук уведомления")
+                            .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+                                if s.sound_effects_enabled {
+                                    s.ui_sound(UiSound::Invoke);
+                                }
+                                // Системный уведомляющий звук — не гейтится на
+                                // настройке, чтобы пользователь услышал проверку.
+                                if let Some(snd) = s.sound_service.as_ref() {
+                                    let _ = snd.play_notification();
+                                }
+                                tx.instant();
+                            })
+                            .build(p),
+                    )
+                    .build(p),
+            );
+    }
+
+    // Программное самообновление через rune-update (владелец установки setup.exe):
+    // Check → Download → Ready → «Перезапустить и установить». Автопроверка при
+    // старте (~45 с), тост «доступно обновление», install-on-quit.
+    #[cfg(windows)]
+    let self_update_section = build_program_self_update_section(s, p);
 
     // List editing actions
     let edit_general_btn = action_btn("edit-general", "Редактировать general", ButtonTone::Neutral, |s: &mut AppState| s.begin_edit(EditingList::General));
@@ -769,11 +825,14 @@ pub fn build_settings_section(s: &AppState, p: Paint, t: rune::tok::Theme, layer
         )
         .build(p);
 
-    col()
+    let settings_root = col()
         .gap(16.0)
         .child(build_loading_indicator(s, p, t))
         .child(build_error_message(s, p, t))
-        .child(program_section.build(p))
+        .child(program_section.build(p));
+    #[cfg(windows)]
+    let settings_root = settings_root.child(self_update_section);
+    settings_root
         .child(filters_section.build(p))
         .child(doh_section.build(p))
         .child(build_binary_updates_section(s, p, t))
@@ -1232,6 +1291,7 @@ fn build_binary_updates_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
         .key("check-binary-updates")
         .help("Проверить наличие обновлений для бинарников zapret")
         .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+            s.ui_sound(UiSound::Invoke);
             s.check_binary_updates();
             tx.instant();
         })
@@ -1332,6 +1392,131 @@ fn build_binary_updates_section(s: &AppState, p: Paint, t: rune::tok::Theme) -> 
         disclosure = disclosure.row(updates_list);
     }
     disclosure.build(p)
+}
+
+/// Программное самообновление через `rune-update` (владелец установки setup.exe):
+/// Check → Download (прогресс-бар) → Ready → «Перезапустить и установить».
+/// Показывает фазу сервиса, кнопку проверки, при Ready — кнопку установки, а
+/// также переключатель install-on-quit.
+#[cfg(windows)]
+fn build_program_self_update_section(s: &AppState, p: Paint) -> El {
+    let mirror = s.updater.as_ref().map(|u| u.mirror());
+    let phase = mirror.as_ref().map(|m| m.phase);
+    let version = mirror.as_ref().and_then(|m| m.version.clone()).unwrap_or_default();
+
+    let status_desc = match phase {
+        Some(UpdatePhase::Idle) => "Не проверялось".to_string(),
+        Some(UpdatePhase::Checking) => "Проверяю обновления на GitHub…".to_string(),
+        Some(UpdatePhase::UpToDate) => {
+            format!("Установлена последняя версия v{}", env!("CARGO_PKG_VERSION"))
+        }
+        Some(UpdatePhase::Ready) => {
+            if version.is_empty() {
+                "Обновление готово к установке".to_string()
+            } else {
+                format!("Доступна версия {version}")
+            }
+        }
+        Some(UpdatePhase::DownloadRequired) => {
+            "Требуется скачивание setup.exe вручную (GitHub → Releases)".to_string()
+        }
+        Some(UpdatePhase::Downloading) => "Скачивание обновления…".to_string(),
+        Some(UpdatePhase::Installing) => "Установка обновления…".to_string(),
+        Some(UpdatePhase::Installed) => {
+            "Обновление будет применено при следующем запуске".to_string()
+        }
+        Some(UpdatePhase::Error) => "Ошибка проверки обновлений".to_string(),
+        Some(UpdatePhase::Starting | UpdatePhase::Disabled) => "Готов к проверке".to_string(),
+        None => "Сервис обновлений недоступен (не-Windows или headless)".to_string(),
+    };
+
+    let check_btn = Button::new("Проверить обновления")
+        .tone(ButtonTone::Neutral)
+        .size(ButtonSize::Small)
+        .key("check-program-update-service")
+        .disabled(matches!(phase, Some(UpdatePhase::Checking)))
+        .help("Проверить обновления приложения через rune-update (latest.json)")
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+            s.ui_sound(UiSound::Invoke);
+            if let Some(u) = s.updater.as_mut() {
+                u.manual_check();
+            }
+            tx.instant();
+        })
+        .build(p);
+
+    let install_btn = if matches!(phase, Some(UpdatePhase::Ready)) {
+        Button::new("Перезапустить и установить")
+            .tone(ButtonTone::Primary)
+            .size(ButtonSize::Small)
+            .key("install-program-update-service")
+            .help("Перезапустить приложение и применить загруженное обновление")
+            .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+                if let Some(u) = s.updater.as_mut() {
+                    u.manual_install();
+                }
+                tx.instant();
+            })
+            .build(p)
+    } else {
+        el().key("no-install-btn")
+    };
+
+    let quit_switch = Switch::new(s.install_on_quit)
+        .web()
+        .key("toggle-install-on-quit")
+        .label("Установка при выходе")
+        .description("Применять загруженное обновление программы при выходе из приложения")
+        .on_toggle_tx(|s: &mut AppState, tx: &mut Tx| {
+            s.install_on_quit = !s.install_on_quit;
+            if let Some(u) = s.updater.as_mut() {
+                u.set_install_on_quit(s.install_on_quit);
+            }
+            tx.instant();
+        })
+        .build(p.k);
+
+    let progress = if matches!(phase, Some(UpdatePhase::Downloading)) {
+        let frac = mirror
+            .as_ref()
+            .and_then(|m| m.progress)
+            .unwrap_or(0.0);
+        rune_kit::Progress::new(Some(frac))
+            .label("Скачивание")
+            .show_value()
+            .essential(true)
+            .build(p.k)
+    } else {
+        el().key("no-self-update-progress")
+    };
+
+    SettingsSection::new("program-self-update", "Самообновление программы")
+        .row(
+            SettingsRow::new("self-update-status", "Статус")
+                .description(status_desc)
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("self-update-progress", "Прогресс")
+                .control(progress)
+                .build(p),
+        )
+        .row(
+            row()
+                .key("self-update-actions")
+                .w_full()
+                .gap(12.0)
+                .px(16.0)
+                .py(10.0)
+                .child(check_btn)
+                .child(install_btn),
+        )
+        .row(
+            SettingsRow::new("install-on-quit", "Install-on-quit")
+                .control(quit_switch)
+                .build(p),
+        )
+        .build(p)
 }
 
 /// Mount the update-confirmation modal when a binary update is pending.

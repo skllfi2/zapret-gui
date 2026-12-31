@@ -12,8 +12,13 @@
 //! reinstalls and updates never touch them.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 
-use rune_update::win_install::ProductSpec;
+use rune_update::win_install::cli::UninstallContext;
+use rune_update::win_install::{
+    InstallUiText, ProductSpec, WinInstallHostOptions, run_if_asked_with_options,
+};
 
 /// The app's executable in the install root.
 pub const EXE: &str = "zapret-gui.exe";
@@ -70,9 +75,33 @@ pub fn product_spec() -> ProductSpec {
 pub fn run_cli_if_asked() {
     #[cfg(windows)]
     {
-        rune_update::win_install::run_if_asked_with_product(
+        // before_remove: при --purge удаляем пользовательские данные (data_root,
+        // в котором для ZYD совмещён каталог конфигурации с настройками) в
+        // дополнение к корню установки. Выполняется в отдельном хелпере
+        // --uninstall-cleanup после проверки владения и остановки копий под
+        // root; ошибки там никогда не блокируют деинсталляцию.
+        let before_remove: rune_update::win_install::cli::BeforeRemoveFn = Arc::new(
+            move |ctx: &UninstallContext<'_>| {
+                if ctx.purge {
+                    if let Some(dir) = data_dir() {
+                        let _ = std::fs::remove_dir_all(&dir);
+                    }
+                }
+                Ok(())
+            },
+        );
+        // Локализованный UI-текст инсталлятора/деинсталлятора (F2). ZYD пока
+        // без системы языков, поэтому английский по умолчанию; Russian может
+        // быть добавлен при вводе i18n, как в AppWatch (installer_ui_text).
+        let ui_text = InstallUiText::default();
+
+        run_if_asked_with_options(
             || Some(product_spec()),
             || data_dir().filter(|d| d.is_dir()),
+            WinInstallHostOptions::new()
+                .with_ui_text(ui_text)
+                .with_before_remove(before_remove)
+                .with_before_remove_timeout(Duration::from_secs(15)),
         );
     }
     #[cfg(not(windows))]

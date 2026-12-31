@@ -20,18 +20,34 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
 $profileDir = if ($Debug) { "debug" } else { "release" }
-$staged = Join-Path $root "target\$profileDir"
+# Общий target-dir ф्लीта (mydev\.cargo\config.toml -> .shared-target) или
+# локальный target\ (зависит от того, где лежит кэш сборки).
+$candidateDirs = @(
+    (Join-Path $root "target\$profileDir"),
+    (Join-Path $root "..\rune\.shared-target\$profileDir")
+)
+$staged = $null
+foreach ($cand in $candidateDirs) {
+    if (Test-Path (Join-Path $cand "zapret-gui.exe")) {
+        $staged = $cand
+        break
+    }
+}
+if (-not $staged) {
+    if (-not $NoBuild) {
+        Write-Host "Building $profileDir profile..."
+        cargo build $(if ($Debug) { "" } else { "--release" })
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        foreach ($cand in $candidateDirs) {
+            if (Test-Path (Join-Path $cand "zapret-gui.exe")) { $staged = $cand; break }
+        }
+    }
+    if (-not $staged) {
+        Write-Host "error: zapret-gui.exe not found under any of $($candidateDirs -join ', ')"
+        exit 1
+    }
+}
 $exe = Join-Path $staged "zapret-gui.exe"
-
-if (-not $NoBuild -and -not (Test-Path $exe)) {
-    Write-Host "Building $profileDir profile..."
-    cargo build $(if ($Debug) { "" } else { "--release" })
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-}
-if (-not (Test-Path $exe)) {
-    Write-Host "error: $exe not found - build first or pass -NoBuild with an existing binary"
-    exit 1
-}
 
 # Static identity comes from Cargo.toml [package.metadata.rune.bundle]; the
 # runtime resources are passed per file/directory relative to the staged root.

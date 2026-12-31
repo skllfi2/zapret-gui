@@ -9,4 +9,8 @@ pub mod single_instance;
 pub mod testing;
 pub mod ui;
 pub mod updater;
+pub mod updater_service;
+#[cfg(windows)]
+pub mod updater_ui;
+pub mod sound;
 pub mod zapret;

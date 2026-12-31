@@ -31,3 +31,6 @@ version.txt
 
 # Misc agent/build output
 *_output.txt
+
+# Release staging (make-setup / make-manifest output)
+/dist/

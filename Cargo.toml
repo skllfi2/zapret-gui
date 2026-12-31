@@ -1,6 +1,6 @@
 [package]
 name = "zapret-gui"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 
 [lib]
@@ -13,17 +13,18 @@ path = "src/main.rs"
 
 [dependencies]
 # Rune UI framework (git-pinned)
-rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = true }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["extra-widgets", "ansi-log"] }
-rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "08f34d9e8789480cb0285aad6dedb102ddcc7a0d", default-features = true }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "08f34d9e8789480cb0285aad6dedb102ddcc7a0d", default-features = false, features = ["extra-widgets", "ansi-log"] }
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "08f34d9e8789480cb0285aad6dedb102ddcc7a0d" }
 
 # Anomaly UI layer (git-pinned)
-anomaly-rune-ui = { git = "https://github.com/anomalyco/anomaly-rune-ui", rev = "c173ff532bf40f114d5deabdd90ddb261b7c2934" }
+anomaly-rune-ui = { git = "https://github.com/anomalyco/anomaly-rune-ui", rev = "9be2d33e3721605542a52be4be577f59a632a3fb" }
 
 # rune-update: per-user Windows install/uninstall primitives (setup.exe overlay,
-# Apps & features entry, shortcuts, receipts). win-install only — the self-update
-# engine (in-app/net/packaging) stays out until the releases repo is published.
-rune-update = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["win-install"] }
+# Apps & features entry, shortcuts, receipts) PLUS the self-update engine
+# (in-app program updater via rune_update::service::UpdaterService + net transport
+# for the GitHubReleasesFeed). win-install stays for --install-windows/--uninstall.
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "08f34d9e8789480cb0285aad6dedb102ddcc7a0d", default-features = false, features = ["win-install", "in-app", "net"] }
 
 # Windows API bindings
 windows = { version = "0.101", features = [
@@ -39,6 +40,7 @@ windows = { version = "0.101", features = [
     "Win32_UI_HiDpi",
     "Win32_System_Registry",
     "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
 ] }
 
 # Serialization for config files
@@ -65,17 +67,21 @@ env_logger = "0.11"
 tempfile = "3"
 
 [profile.dev]
+opt-level = 0
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
 
-# Size: the rune stack with default features is heavy; thin LTO + single CGU
-# trims the release exe (and setup.exe payload) without the risk of feature-
-# trimming rune's defaults (a known backdrop-blur regression guards that).
+# Unified "speed" release profile shared across all rune projects under Dev\
+# (opt-level=3, thin LTO, single CGU, panic=abort). Enforced by
+# Dev\tools\check-rune-consistency.ps1. No catch_unwind in ZYD, so
+# panic=abort is safe; `cargo test` uses the test profile (unwind) as usual.
 [profile.release]
+opt-level = 3
 lto = "thin"
 codegen-units = 1
+panic = "abort"
 
 # `rune bundle` defaults (rune.toml-style metadata; CLI flags override).
 # Resources (bin/, lua/, lists/, utils/, *.bat next to the exe) are passed at

@@ -1,0 +1,14 @@
+[dev]
+patch = ["src/**/*.rs"]
+features = []
+bin = "zapret-gui"
+
+[bundle]
+name = "Zapret GUI"
+id = "io.github.skllfi2.zapret-gui"
+version = "0.3.0"
+publisher = "ZYD Dev"
+shortcut_basename = "Zapret GUI"
+schemes = ["zapret-gui"]
+formats = ["win-setup"]
+sign = false
