@@ -74,6 +74,11 @@ fn main() {
     // return immediately (see src/install.rs).
     zapret_gui::install::run_cli_if_asked();
 
+    // Warm the OS-info cache off the main thread: the About page and the test
+    // runner read the OnceLock, so the reg query subprocess never blocks the
+    // startup path (it used to run inside AppState::new).
+    std::thread::spawn(zapret_gui::app::warm_os_info_cache);
+
     // `--apply-update` supervisor handoff: the staged update swap + relaunch.
     // Runs BEFORE the single-instance mutex so an update-initiated relaunch is
     // never blocked by a running instance, and before any GUI/storage init; on a

@@ -11,6 +11,7 @@
 use std::path::{Path, PathBuf};
 use std::fs;
 use std::io::BufReader;
+use std::sync::OnceLock;
 use serde::{Deserialize, Serialize};
 use sha2::{Sha256, Digest};
 
@@ -225,8 +226,7 @@ impl BinaryUpdater {
     /// stage).
     pub fn stage_update(&self, update: &BinaryUpdateInfo) -> Result<StagedUpdate, String> {
         // 1. Download the archive to a temp dir
-        let temp_dir = std::env::temp_dir().join(format!("zapret_update_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&temp_dir);
+        let temp_dir = Self::update_temp_dir();
         fs::create_dir_all(&temp_dir)
             .map_err(|e| format!("Failed to create temp dir: {}", e))?;
 
@@ -286,6 +286,32 @@ impl BinaryUpdater {
         download_file(url, dest)
     }
 
+    /// The download/staging directory: unpredictable (pid + clock nanos + a
+    /// process counter) so nothing in shared temp can pre-create it, symlink
+    /// into it, or have its old contents removed under us — the name is no
+    /// longer guessable from the pid alone.
+    fn update_temp_dir() -> PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        static BOOT_NANOS: OnceLock<u128> = OnceLock::new();
+        let nanos = BOOT_NANOS.get_or_init(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        });
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!("zapret_update_{}_{}_{})", std::process::id(), nanos, n))
+    }
+
+    /// zip-slip guard: reject `..` segments, absolute paths and drive letters.
+    fn is_safe_zip_entry(name: &str) -> bool {
+        !(name.contains("..")
+            || name.starts_with('/')
+            || name.starts_with('\\')
+            || name.chars().nth(1) == Some(':'))
+    }
+
     /// Safe zip extraction — rejects path-traversal entries (`..`, absolute).
     fn extract_zip(&self, zip_path: &Path, dest: &Path) -> Result<(), String> {
         use zip::ZipArchive;
@@ -305,11 +331,7 @@ impl BinaryUpdater {
 
             let name = entry.name().to_string();
             // Reject unsafe paths (zip-slip protection)
-            if name.contains("..")
-                || name.starts_with('/')
-                || name.starts_with('\\')
-                || name.chars().nth(1) == Some(':')
-            {
+            if !Self::is_safe_zip_entry(&name) {
                 continue;
             }
 
@@ -956,5 +978,33 @@ mod tests {
         assert_eq!(fs::read(zapret_dir.join("bin").join("winws2.exe")).unwrap(), b"new-exe");
         assert_eq!(fs::read(zapret_dir.join("lua").join("zapret-lib.lua")).unwrap(), b"new-lua");
         assert_eq!(updater.current_version(), Some("2.1.0".to_string()));
+    }
+
+    #[test]
+    fn update_temp_dirs_are_unique_and_unpredictable() {
+        // pid + boot nanos + counter: two calls never collide, and the name is
+        // no longer guessable from the pid alone (shared-temp pre-creation).
+        let a = BinaryUpdater::update_temp_dir();
+        let b = BinaryUpdater::update_temp_dir();
+        assert_ne!(a, b);
+        let name = a.file_name().unwrap().to_string_lossy().to_string();
+        assert!(name.starts_with(&format!("zapret_update_{}", std::process::id())));
+        assert!(name.starts_with("zapret_update_") && name.matches('_').count() >= 3);
+    }
+
+    #[test]
+    fn zip_entries_reject_traversal_and_absolute_paths() {
+        // Ordinary archive entries pass…
+        assert!(BinaryUpdater::is_safe_zip_entry("bin/winws2.exe"));
+        assert!(BinaryUpdater::is_safe_zip_entry("lua/general.lua"));
+        assert!(BinaryUpdater::is_safe_zip_entry("zapret-2.7/bin/winws2.exe"));
+        // …zip-slip and absolute paths do not.
+        assert!(!BinaryUpdater::is_safe_zip_entry("../evil.exe"));
+        assert!(!BinaryUpdater::is_safe_zip_entry("bin/../../evil.exe"));
+        assert!(!BinaryUpdater::is_safe_zip_entry(".../evil.exe"));
+        assert!(!BinaryUpdater::is_safe_zip_entry("/etc/passwd"));
+        assert!(!BinaryUpdater::is_safe_zip_entry("\\Windows\\System32\\evil.dll"));
+        assert!(!BinaryUpdater::is_safe_zip_entry("C:\\Windows\\evil.dll"));
+        assert!(!BinaryUpdater::is_safe_zip_entry("C:evil.dll"));
     }
 }

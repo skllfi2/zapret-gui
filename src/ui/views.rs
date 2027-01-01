@@ -17,19 +17,16 @@ use crate::sound::UiSound;
 use rune::{ChromeInsets, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune::tok::type_;
 use anomaly_rune_ui::{
-    Paint, SettingsDisclosure, SettingsSection, SettingsRow, StatusPill, Tone, Toast,
+    Paint, SettingsDisclosure, SettingsRow, StatusPill, Tone, Toast,
     ConfirmButton, Callout, ModalPanel, ModalSheet, ModalWidth, ScrimBounds, AboutPane,
     Channel, CommandPalette, PaletteItem, NavItem, SettingsShell, Segmented,
     Button, ButtonTone, ButtonSize, Picker, PickerOption, SIDEBAR_SPRING, SurfaceLevel,
 };
+// The kit's SettingsSection, shadowed by ZYD's own (same API, Win11-aware card fill —
+// see src/ui/section.rs); every call site below stays unchanged.
+use crate::ui::section::SettingsSection;
 use rune_kit::{Switch, WindowTitlebar};
 use rune_theme_opencode::icons;
-
-/// Helper to create a hover color (slight white overlay for hover effect)
-#[allow(dead_code)]
-fn hover_color(_base: Color) -> Color {
-    Color::WHITE.alpha(0.08)
-}
 
 /// Build loading indicator if loading is active
 fn build_loading_indicator(s: &AppState, p: Paint, t: rune::tok::Theme) -> El {
@@ -2160,7 +2157,9 @@ pub fn build_about_section(s: &AppState, p: Paint) -> El {
     let system_section = SettingsSection::new("system", "Системная информация")
         .row(
             SettingsRow::new("os", "Операционная система")
-                .description(s.os_info.clone())
+                // Warmed on a background thread at startup (main.rs); the OnceLock
+                // read is instant once warm, and a cold one costs a single fetch.
+                .description(crate::app::os_info_cached())
                 .build(p),
         )
         .row(

@@ -1,3 +1,4 @@
+pub mod section;
 pub mod views;
 
 pub use views::{

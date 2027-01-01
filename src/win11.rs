@@ -42,18 +42,6 @@ fn sidebar_bg(dark: bool) -> Color {
     }
 }
 
-/// Content surface: the dense translucent charcoal used by the app's own console-style
-/// display boxes ([`theme`]), which want density; the kit's content panel uses the thin
-/// [`panel_wash`] instead so the material reads through the whole content area.
-fn surface_card(dark: bool) -> Color {
-    if dark {
-        // rgba(44, 44, 44, 0.72) — 184/255 ≈ 0.72
-        Color::srgba_u8(44, 44, 44, 184)
-    } else {
-        Color::WHITE.alpha(0.75)
-    }
-}
-
 /// The content panel's wash (`c.bg_base` → [`SurfaceLevel::Panel`]): a thin veil that
 /// lets the window material read through the content area — the Win11 pattern of the
 /// material behind the whole window with solid cards on top. The old dense charcoal
@@ -239,6 +227,12 @@ fn build(dark: bool) -> Kit {
     c.bg_deep = sidebar_bg(dark);
     c.bg_base = panel_wash(dark);
 
+    // Quiet layers (callout grounds, keycap faces, quiet toasts): translucent lifts, so
+    // they sit on the material like the rest of the style instead of as solid charcoal
+    // patches «as before».
+    c.layer_01 = if dark { Color::WHITE.alpha(0.05) } else { Color::BLACK.alpha(0.04) };
+    c.layer_02 = if dark { Color::WHITE.alpha(0.08) } else { Color::BLACK.alpha(0.06) };
+
     // Controls: rest fill, hover, press, hairlines.
     c.bg_button_neutral = control_fill(dark);
     c.hover = control_hover(dark);
@@ -297,10 +291,37 @@ pub fn paint<S>(dark: bool, cx: &rune::Cx<S>) -> Paint {
     p
 }
 
-/// The Win11 [`tok::Theme`] for the app's own surfaces (the log/test display boxes,
-/// loading cards): dense translucent cards, a recessed translucent wash for the
-/// console-style displays, and the Fluent hairlines. Text and shadow tokens stay the
-/// standard ones — they were authored for these surfaces and keep their contrast.
+/// Whether `p` carries the Win11 kit — pointer equality against the cached kit for this
+/// appearance. Components that must know «the style is actually on» without a `Cx`
+/// (the section-card shim in [`crate::ui::section`]) ask through this.
+pub fn is_active(p: &Paint) -> bool {
+    std::ptr::eq(p.k, kit(p.dark()))
+}
+
+/// The card capsule's fill under the style. The pinned kit hardcodes
+/// [`SurfaceLevel::Card`]'s fill (a lifted charcoal in dark), so the style cannot re-tint
+/// cards through tokens — ZYD's section shim re-cards its rows through the kit's public
+/// `surface::apply_fill` seam with this colour instead (see [`crate::ui::section`]).
+///
+/// Dark: a lifted, nearly opaque charcoal capsule — a clear step above the panel veil so
+/// cards read as raised solids on the material (the Win11 hierarchy), keeping a breath of
+/// translucency so the material still lives under the content. Light: the kit's own paper
+/// capsule — `SurfaceLevel::Card`'s light value, where the hierarchy is already correct.
+pub fn card_fill(dark: bool) -> Color {
+    if dark {
+        // rgba(46, 46, 49, ~0.92)
+        Color::srgba_u8(46, 46, 49, 235)
+    } else {
+        Color::srgb_u8(0xF7, 0xF7, 0xF8)
+    }
+}
+
+/// The Win11 [`tok::Theme`] for the app's own surfaces: the console-style display boxes
+/// (log, test output, raw diagnostics) get a recessed translucent wash, the loading card
+/// takes the same lifted capsule as the section cards ([`card_fill`]) so every capsule on
+/// the panel reads as one family, and the hairlines are the Fluent ones. Text and shadow
+/// tokens stay the standard ones — they were authored for these surfaces and keep their
+/// contrast.
 pub fn theme(dark: bool) -> tok::Theme {
     let mut t = tok::theme(dark);
     // The console-style display boxes: a recessed wash that reads on any surface.
@@ -309,7 +330,7 @@ pub fn theme(dark: bool) -> tok::Theme {
     } else {
         Color::BLACK.alpha(0.05)
     };
-    t.card = surface_card(dark);
+    t.card = card_fill(dark);
     t.card_border = card_border(dark);
     t.separator = card_border(dark);
     t.hover = control_hover(dark);
@@ -340,18 +361,12 @@ mod tests {
     fn surface_tokens_match_the_fluent_table() {
         // Dark surfaces.
         assert!((sidebar_bg(true).a - 0.03).abs() < 1e-6);
-        let card = surface_card(true);
-        assert!((card.a - 0.72).abs() < 0.01);
-        // 44/255 in sRGB, linearised by srgba_u8.
-        let expect = Color::srgba_u8(44, 44, 44, 184);
-        assert_eq!(card, expect);
         assert!((control_fill(true).a - 0.06).abs() < 1e-6);
         assert!((control_hover(true).a - 0.09).abs() < 1e-6);
         assert!((card_border(true).a - 0.08).abs() < 1e-6);
         assert!((control_border(true).a - 0.09).abs() < 1e-6);
         // Light surfaces.
         assert!((sidebar_bg(false).a - 0.40).abs() < 1e-6);
-        assert!((surface_card(false).a - 0.75).abs() < 1e-6);
         assert!((control_fill(false).a - 0.70).abs() < 1e-6);
         let hover = control_hover(false);
         assert!((hover.a - 0.50).abs() < 0.01);
@@ -373,6 +388,17 @@ mod tests {
     }
 
     #[test]
+    fn card_fill_is_the_lifted_win11_capsule() {
+        // Dark: a clear step above the panel veil (the card must read raised on the
+        // material), with a breath of translucency.
+        let dark = card_fill(true);
+        assert_eq!(dark, Color::srgba_u8(46, 46, 49, 235));
+        assert!(dark.a > 0.85);
+        // Light: the kit's paper capsule — SurfaceLevel::Card's light value, unchanged.
+        assert_eq!(card_fill(false), Color::srgb_u8(0xF7, 0xF7, 0xF8));
+    }
+
+    #[test]
     fn panel_wash_is_a_thin_veil_so_the_material_reads_through() {
         // The style's whole point: Mica shows on the content area, not just the
         // titlebar/sidebar. A dense fill (the old 72% charcoal) hid it.
@@ -382,19 +408,20 @@ mod tests {
         // Light keeps the dense paper: the light-mode segmented pill reads bg_base
         // directly and needs an opaque-ish ground.
         assert_eq!(panel_wash(false), Color::WHITE.alpha(0.75));
-        assert!(surface_card(true).a > 0.7, "console boxes keep their density");
     }
 
     #[test]
     fn win11_theme_carries_the_translucent_surfaces() {
         let t = theme(true);
-        // The console display boxes keep a recessed wash; the card is the dense
-        // translucent surface; the hairlines match the kit.
-        assert!((t.card.a - 0.72).abs() < 0.01);
+        // The console display boxes keep a recessed wash; the loading card takes the
+        // same lifted capsule as the section cards; the hairlines match the kit.
+        assert_eq!(t.card, card_fill(true));
+        assert_eq!(t.bg, Color::BLACK.alpha(0.18));
         assert!(t.card_border.a > 0.0 && t.card_border.a < 0.2);
         assert!(t.hover.a > 0.0 && t.hover.a < 0.2);
         let lt = theme(false);
-        assert!((lt.card.a - 0.75).abs() < 0.01);
+        assert_eq!(lt.card, card_fill(false));
+        assert_eq!(lt.bg, Color::BLACK.alpha(0.05));
     }
 
     #[test]

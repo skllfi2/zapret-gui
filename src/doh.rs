@@ -207,6 +207,25 @@ pub fn doh_entries_from_reg_dump(dump: &str) -> Vec<DohEntry> {
     entries
 }
 
+/// Strict GUID shape for registry folder names: `{8-4-4-4-12}` hex. GUIDs come
+/// from system output (reg dumps, Get-NetAdapter), but they compose registry
+/// key paths — including deletion — so the shape is validated before trust
+/// (defence in depth against a malformed or spoofed dump).
+fn is_guid(s: &str) -> bool {
+    let Some(inner) = s.strip_prefix('{').and_then(|r| r.strip_suffix('}')) else {
+        return false;
+    };
+    let groups: Vec<&str> = inner.split('-').collect();
+    if groups.len() != 5 {
+        return false;
+    }
+    let widths = [8usize, 4, 4, 4, 12];
+    groups
+        .iter()
+        .zip(widths)
+        .all(|(g, w)| g.len() == w && g.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
 /// Split an `InterfaceSpecificParameters\{guid}[\DohInterfaceSettings\Doh[6]<ip>]`
 /// key path into its parts; None when the key is not a DoH server key.
 fn parse_doh_key(key: &str) -> Option<(String, String, String)> {
@@ -224,6 +243,11 @@ fn parse_doh_key(key: &str) -> Option<(String, String, String)> {
     if !family.eq_ignore_ascii_case("Doh") && !family.eq_ignore_ascii_case("Doh6") {
         return None;
     }
+    // GUID shape + IP parseability: the parts compose the registry key path
+    // that gets deleted, so they are validated before use.
+    if !is_guid(segs[0]) || segs[3].parse::<IpAddr>().is_err() {
+        return None;
+    }
     Some((
         segs[0].to_string(),
         family,
@@ -234,9 +258,37 @@ fn parse_doh_key(key: &str) -> Option<(String, String, String)> {
 /// An active physical network interface (from Get-NetAdapter).
 struct NetInterface {
     name: String,
-    /// Braced GUID, exactly as the registry folder names it.
+    /// Braced GUID, exactly as the registry folder names it — shape-validated.
     guid: String,
-    index: String,
+    /// InterfaceIndex as a number: it is interpolated into the PowerShell DNS
+    /// command, so only an integer can ever reach that string.
+    index: u32,
+}
+
+/// Pure parse of `Get-NetAdapter` output lines (`name|guid|index`). Only rows
+/// with a strict GUID shape and a numeric index are kept: both fields end up
+/// inside registry key paths and the PowerShell command, so the system output
+/// is validated by shape before trust.
+fn parse_interface_lines(out: &str) -> Vec<NetInterface> {
+    let mut ifaces = Vec::new();
+    for line in out.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = line.split('|').collect();
+        if parts.len() != 3 || !is_guid(parts[1]) {
+            continue;
+        }
+        if let Ok(index) = parts[2].parse::<u32>() {
+            ifaces.push(NetInterface {
+                name: parts[0].to_string(),
+                guid: parts[1].to_string(),
+                index,
+            });
+        }
+    }
+    ifaces
 }
 
 /// The active physical interfaces (Wi-Fi/Ethernet, Status=Up) with their
@@ -251,21 +303,7 @@ fn active_interfaces() -> Result<Vec<NetInterface>, String> {
             "Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { '{0}|{1}|{2}' -f $_.Name, $_.InterfaceGuid, $_.InterfaceIndex }",
         ],
     )?;
-    let mut ifaces = Vec::new();
-    for line in out.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let parts: Vec<&str> = line.split('|').collect();
-        if parts.len() == 3 && parts[1].starts_with('{') {
-            ifaces.push(NetInterface {
-                name: parts[0].to_string(),
-                guid: parts[1].to_string(),
-                index: parts[2].to_string(),
-            });
-        }
-    }
+    let ifaces = parse_interface_lines(&out);
     if ifaces.is_empty() {
         return Err("Активных физических интерфейсов не найдено — подключите сеть и повторите".to_string());
     }
@@ -524,6 +562,49 @@ HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpec
             Detected::Ours(p) => assert_eq!(p.name, "Quad9"),
             other => panic!("expected Quad9, got {:?}", other),
         }
+    }
+
+    #[test]
+    fn guid_validation_accepts_only_the_strict_shape() {
+        assert!(is_guid("{2919A696-252A-46C9-A07A-78DB17D41446}"));
+        assert!(!is_guid("2919A696-252A-46C9-A07A-78DB17D41446")); // no braces
+        assert!(!is_guid("{2919A696-252A-46C9-A07A-78DB17D41446}..\\..\\x")); // trailing junk
+        assert!(!is_guid("{2919A696252A46C9A07A78DB17D41446}")); // no dashes
+        assert!(!is_guid("{2919A696-252A-46C9-A07A-78DB17D4144Z}")); // non-hex
+        assert!(!is_guid("{2919A696-252A-46C9-A07A-78DB17D41446")); // unclosed
+        assert!(!is_guid(""));
+    }
+
+    #[test]
+    fn interface_lines_are_guid_and_index_validated() {
+        let out = "Ethernet|{2919A696-252A-46C9-A07A-78DB17D41446}|12\n\
+                   Wi-Fi|{2919A696-252A-46C9-A07A-78DB17D41445}|7\n\
+                   BadIndex|{2919A696-252A-46C9-A07A-78DB17D4144}|not-a-number\n\
+                   BadGuid|{junk}|3\n\
+                   Malformed|{2919A696-252A-46C9-A07A-78DB17D41445}\n";
+        let ifaces = parse_interface_lines(out);
+        assert_eq!(ifaces.len(), 2);
+        assert_eq!(ifaces[0].name, "Ethernet");
+        assert_eq!(ifaces[0].index, 12);
+        assert_eq!(ifaces[1].index, 7);
+    }
+
+    #[test]
+    fn doh_key_rejects_malformed_guid_and_ip() {
+        let base = r"HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Dnscache\InterfaceSpecificParameters";
+        let good = format!(
+            r"{base}\{{2919A696-252A-46C9-A07A-78DB17D41446}}\DohInterfaceSettings\Doh\9.9.9.9"
+        );
+        assert!(parse_doh_key(&good).is_some());
+        // A guid segment carrying path junk must not reach the delete path.
+        let evil_guid = format!(
+            r"{base}\{{2919A696-252A-46C9-A07A-78DB17D41446}}....\DohInterfaceSettings\Doh\9.9.9.9"
+        );
+        assert!(parse_doh_key(&evil_guid).is_none());
+        let bad_ip = format!(
+            r"{base}\{{2919A696-252A-46C9-A07A-78DB17D41446}}\DohInterfaceSettings\Doh\not-an-ip"
+        );
+        assert!(parse_doh_key(&bad_ip).is_none());
     }
 
     #[test]

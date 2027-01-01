@@ -42,21 +42,6 @@ impl ProcessAdapter {
         Ok(child)
     }
 
-    /// Run service.bat with a command
-    pub fn run_service_bat(&self, command: &str) -> Result<ProcessOutput, ProcessError> {
-        let output = Command::new("cmd.exe")
-            .args(&["/C", "service.bat", command])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
-            .map_err(|e| ProcessError::Spawn(e))?;
-
-        Ok(ProcessOutput {
-            stdout: decode_output(&output.stdout),
-            stderr: decode_output(&output.stderr),
-            success: output.status.success(),
-        })
-    }
 }
 
 /// Output from a process

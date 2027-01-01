@@ -147,9 +147,19 @@ pub fn parse_os_info(reg_output: &str) -> String {
 
 /// The OS description, fetched once per process (the About page's row) — the
 /// reg.exe query runs at most one time no matter how many states are built.
-fn os_info_cached() -> String {
+/// `main` warms it on a background thread, so by the time the About page (or
+/// the test runner) reads it the cache is populated and the read never blocks
+/// on the subprocess; a cold read costs one ~100-300 ms fetch on first use.
+pub fn os_info_cached() -> String {
     static CACHE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     CACHE.get_or_init(fetch_os_info).clone()
+}
+
+/// Warm the OS-info cache from a background thread at startup: keeps the reg
+/// query subprocess off the startup path (it used to run inside
+/// `AppState::new`, costing a chunk of the pre-first-frame budget).
+pub fn warm_os_info_cache() {
+    let _ = os_info_cached();
 }
 
 /// Read the OS description (reg.exe, no console window): the About page's
@@ -384,9 +394,10 @@ pub struct AppState {
     pub shell_style: ShellStyle,
     // UI: strategy search filter (case-insensitive substring over names)
     pub strategy_filter: TextEdit,
-    // About page: OS description, cached at start (e.g. "Windows 11 Pro · 25H2 · сборка 26300")
-    pub os_info: String,
-    // About page: zapret binaries version (version.txt next to the exe), read at start
+    // About page: zapret binaries version (version.txt next to the exe), read at start.
+    // The OS description is NOT a field anymore: main.rs warms its cache on a
+    // background thread and the About view reads the OnceLock (`os_info_cached`),
+    // so startup never blocks on the reg query subprocess.
     pub zapret_version: Option<String>,
     // Strategy test suite (native port of the original's utils/test zapret.ps1):
     // kind/scope for the Settings pickers, run state, the worker's event channel,
@@ -530,8 +541,8 @@ impl AppState {
         // Clean up the replaced binary of a previous program self-update
         ProgramUpdater::cleanup_old_binary();
 
-        // About page: OS description (cached per process) and zapret binaries version
-        state.os_info = os_info_cached();
+        // About page: zapret binaries version (version.txt next to the exe). The OS
+        // description comes from the warmed cache on demand (see the field comment).
         state.zapret_version = zapret_binary_version();
         
         // Startup section: Default always opens the start page («Служба»);
@@ -2071,7 +2082,7 @@ impl AppState {
         let cancel = Arc::clone(&self.test_cancel);
         let root = zapret_root();
         let kind = self.test_kind;
-        let os_info = self.os_info.clone();
+        let os_info = os_info_cached();
         let config_count = configs.len();
         std::thread::spawn(move || {
             crate::testing::run_tests(kind, configs, root, os_info, cancel, tx);
