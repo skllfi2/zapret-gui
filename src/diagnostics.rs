@@ -200,14 +200,33 @@ pub fn path_has_cyrillic(path: &str) -> bool {
 /// The original's hosts check (service.bat:566-575): non-comment entries for
 /// youtube.com or youtu.be in the hosts file.
 pub fn hosts_has_youtube_entries(content: &str) -> bool {
-    content.lines().any(|line| {
-        let t = line.trim();
-        if t.is_empty() || t.starts_with('#') {
-            return false;
-        }
-        let lower = t.to_lowercase();
-        lower.contains("youtube.com") || lower.contains("youtu.be")
-    })
+    content.lines().any(hosts_line_is_youtube)
+}
+
+const YOUTUBE_DOMAINS: [&str; 2] = ["youtube.com", "youtu.be"];
+
+/// Is one hosts line an ACTIVE (uncommented) youtube.com/youtu.be entry?
+///
+/// Domain-TOKEN matching — exact or subdomain — not substring: the first token
+/// is the address, the rest are hostnames, and iteration stops at an inline
+/// `#`. So "www.youtube.com" and "YOUTU.BE" match, while "notyoutube.com",
+/// "youtube.com.evil.tld" and commented lines do not. The hosts fix
+/// (`fixes::fix_hosts`) uses the same predicate, so what the check warns about
+/// is exactly what the fix comments out.
+pub fn hosts_line_is_youtube(line: &str) -> bool {
+    let t = line.trim();
+    if t.is_empty() || t.starts_with('#') {
+        return false;
+    }
+    t.split_whitespace()
+        .skip(1)
+        .take_while(|tok| !tok.starts_with('#'))
+        .any(|dom| {
+            let d = dom.to_lowercase();
+            YOUTUBE_DOMAINS
+                .iter()
+                .any(|y| d == *y || d.ends_with(&format!(".{y}")))
+        })
 }
 
 /// A registry value from a `reg query` line (the last whitespace-separated token,
@@ -601,8 +620,12 @@ impl Diagnostics {
                 .unwrap_or_else(|_| {
                     std::path::PathBuf::from(r"C:\Windows\System32\drivers\etc\hosts")
                 });
-            match fs::read_to_string(&hosts_path) {
-                Ok(content) => {
+            // Byte read + lossy decode: a hosts file with ANSI (CP1251) comments
+            // is not valid UTF-8, and read_to_string would refuse it — the check
+            // must see the domains regardless of the comment encoding.
+            match fs::read(&hosts_path) {
+                Ok(bytes) => {
+                    let content = String::from_utf8_lossy(&bytes);
                     if hosts_has_youtube_entries(&content) {
                         (
                             "[?] Your hosts file contains entries for youtube.com or youtu.be. This may cause problems with YouTube access"
@@ -837,6 +860,23 @@ mod tests {
         assert!(hosts_has_youtube_entries("# comment\n127.0.0.1 YOUTU.BE\n"));
         assert!(!hosts_has_youtube_entries("# youtube.com is blocked here\n1.1.1.1 example.com\n"));
         assert!(!hosts_has_youtube_entries("127.0.0.1 localhost\n"));
+    }
+
+    #[test]
+    fn test_hosts_line_matching_is_token_based() {
+        // Exact and subdomain matches, case-insensitive, inline comments after
+        // the domains still count (the domain token comes first)…
+        assert!(hosts_line_is_youtube("0.0.0.0 youtube.com"));
+        assert!(hosts_line_is_youtube("127.0.0.1 www.youtube.com m.youtube.com"));
+        assert!(hosts_line_is_youtube("127.0.0.1 YOUTU.BE"));
+        assert!(hosts_line_is_youtube("127.0.0.1 youtube.com # blocked"));
+        // …but substrings of unrelated domains and commented entries never do.
+        assert!(!hosts_line_is_youtube("127.0.0.1 notyoutube.com"));
+        assert!(!hosts_line_is_youtube("127.0.0.1 youtube.com.evil.tld"));
+        assert!(!hosts_line_is_youtube("# 127.0.0.1 youtube.com"));
+        assert!(!hosts_line_is_youtube("127.0.0.1 # youtube.com"));
+        assert!(!hosts_line_is_youtube(""));
+        assert!(!hosts_line_is_youtube("127.0.0.1"));
     }
 
     #[test]

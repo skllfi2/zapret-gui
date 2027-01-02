@@ -96,7 +96,7 @@ pub fn available(check: &str) -> Option<QuickFix> {
         ),
         "Hosts File" => (
             "Закомментировать записи YouTube в hosts",
-            "В файле hosts (C:\\Windows\\System32\\drivers\\etc\\hosts) строки с youtube.com или youtu.be будут закомментированы (символом # в начале).\n\nОстальные записи сохраняются; комментированные строки можно вернуть, убрав #. Требуются права администратора.",
+            "В файле hosts (C:\\Windows\\System32\\drivers\\etc\\hosts) активные строки с youtube.com или youtu.be будут закомментированы (символом # в начале). Остальные записи и формат файла (кодировка, переносы строк) сохраняются байт в байт.\n\nПеред записью создаётся резервная копия hosts.bak, после записи содержимое проверяется; при сбое файл восстанавливается из копии. Комментированные строки можно вернуть, убрав #. Требуются права администратора.",
             true,
         ),
         _ => return None,
@@ -291,34 +291,105 @@ fn delete_selected(services: &[String]) -> Result<String, String> {
     Ok(format!("Удалены службы: {}", done.join(", ")))
 }
 
-/// Comment out the active youtube.com/youtu.be lines in the hosts file. Other
-/// entries are preserved verbatim; commented lines are restored by removing #.
+/// Comment out the active youtube.com/youtu.be lines in the hosts file.
+///
+/// Safety chain — hosts is a system file and must never be corrupted:
+///
+/// * **byte-level processing**: the file is read as `Vec<u8>` and written back
+///   with only a `# ` prefix inserted before matched lines — encoding
+///   (UTF-8/ANSI/BOM), mixed LF/CRLF and a missing trailing newline survive
+///   byte-for-byte. The old string-based version refused non-UTF-8 hosts
+///   (ANSI Cyrillic comments are common) and normalised line endings.
+/// * **token matching**: the same predicate as the diagnostics check
+///   ([`crate::diagnostics::hosts_line_is_youtube`]) — exact or subdomain
+///   domains, never substring: `notyoutube.com` and `youtube.com.evil.tld`
+///   stay untouched.
+/// * **backup → temp → atomic rename → verification**: `hosts.bak` is copied
+///   before the write, the new content lands in `hosts.tmp` and replaces the
+///   file through an atomic rename (Windows `MoveFileExW REPLACE_EXISTING` —
+///   a crash mid-write can only lose the temp file), then the written file is
+///   read back; if active youtube entries somehow remain, the backup is
+///   restored and the failure is reported.
 fn fix_hosts() -> Result<String, String> {
-    let hosts_path = std::env::var("SystemRoot")
+    fix_hosts_at(&hosts_path())
+}
+
+fn hosts_path() -> std::path::PathBuf {
+    std::env::var("SystemRoot")
         .map(|sr| std::path::Path::new(&sr).join(r"System32\drivers\etc\hosts"))
-        .unwrap_or_else(|_| std::path::PathBuf::from(r"C:\Windows\System32\drivers\etc\hosts"));
-    let content = std::fs::read_to_string(&hosts_path)
+        .unwrap_or_else(|_| std::path::PathBuf::from(r"C:\Windows\System32\drivers\etc\hosts"))
+}
+
+fn fix_hosts_at(hosts_path: &std::path::Path) -> Result<String, String> {
+    let bytes = std::fs::read(hosts_path)
         .map_err(|e| format!("Не удалось прочитать hosts: {}", e))?;
-    let mut out = Vec::new();
-    let mut commented = 0usize;
-    for line in content.lines() {
-        let lower = line.to_lowercase();
-        let active = !line.trim().is_empty()
-            && !line.trim_start().starts_with('#')
-            && (lower.contains("youtube.com") || lower.contains("youtu.be"));
-        if active {
-            out.push(format!("# {}", line));
-            commented += 1;
-        } else {
-            out.push(line.to_string());
-        }
-    }
+    let (out, commented) = comment_youtube_lines(&bytes);
     if commented == 0 {
         return Err("Активных записей youtube.com/youtu.be в hosts нет — исправлять нечего".to_string());
     }
-    std::fs::write(&hosts_path, format!("{}\r\n", out.join("\r\n")))
-        .map_err(|e| format!("Не удалось записать hosts (нужны права администратора?): {}", e))?;
-    Ok(format!("Закомментировано строк в hosts: {}", commented))
+    let bak = hosts_path.with_extension("bak");
+    let tmp = hosts_path.with_extension("tmp");
+    std::fs::copy(hosts_path, &bak)
+        .map_err(|e| format!("Не удалось создать резервную копию hosts ({}): {}", bak.display(), e))?;
+    std::fs::write(&tmp, &out)
+        .map_err(|e| format!("Не удалось записать временный файл ({}): {}", tmp.display(), e))?;
+    if let Err(e) = std::fs::rename(&tmp, hosts_path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("Не удалось заменить hosts (нужны права администратора?): {}", e));
+    }
+    let verify = std::fs::read(hosts_path)
+        .map_err(|e| format!("Не удалось прочитать hosts обратно: {}", e))?;
+    let content = String::from_utf8_lossy(&verify);
+    if crate::diagnostics::hosts_has_youtube_entries(&content) {
+        let _ = std::fs::rename(&bak, hosts_path);
+        return Err("Проверка hosts после записи не пройдена — файл восстановлен из резервной копии (hosts.bak)".to_string());
+    }
+    Ok(format!(
+        "Закомментировано строк в hosts: {}. Резервная копия: {}",
+        commented,
+        bak.display()
+    ))
+}
+
+/// Comment out the active youtube lines in `bytes`: the result differs from the
+/// input ONLY by a `# ` prefix before each matched line. Line terminators, BOM,
+/// non-UTF-8 bytes and a missing trailing newline are preserved exactly.
+fn comment_youtube_lines(bytes: &[u8]) -> (Vec<u8>, usize) {
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len() + 64);
+    let mut commented = 0usize;
+    let mut start = 0;
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'\n' {
+            let (piece, was) = comment_youtube_line(&bytes[start..i]);
+            commented += was as usize;
+            out.extend_from_slice(&piece);
+            out.push(b'\n');
+            start = i + 1;
+        }
+    }
+    if start < bytes.len() {
+        // The trailing line without '\n' — kept without adding one.
+        let (piece, was) = comment_youtube_line(&bytes[start..]);
+        commented += was as usize;
+        out.extend_from_slice(&piece);
+    }
+    (out, commented)
+}
+
+/// One hosts line: when it is an active youtube entry (token match on a lossy
+/// decode — matching is read-only), a `# ` prefix is inserted. The `\r` before
+/// `\n` stays at the line's end, so CRLF files stay CRLF.
+fn comment_youtube_line(line: &[u8]) -> (Vec<u8>, bool) {
+    let body = line.strip_suffix(b"\r").unwrap_or(line);
+    let text = String::from_utf8_lossy(body);
+    if crate::diagnostics::hosts_line_is_youtube(&text) {
+        let mut v = Vec::with_capacity(line.len() + 2);
+        v.extend_from_slice(b"# ");
+        v.extend_from_slice(line);
+        (v, true)
+    } else {
+        (line.to_vec(), false)
+    }
 }
 
 fn all_services() -> String {
@@ -382,6 +453,132 @@ fn block_matches(block: &str, needles: &[&str], all: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comment_youtube_lines_marks_only_active_domain_token_lines() {
+        let src = b"# header\r\n0.0.0.0 youtube.com\r\n127.0.0.1 notyoutube.com\r\n127.0.0.1 youtube.com.evil.tld\r\n127.0.0.1 www.youtu.be\r\n2.2.2.2 # youtube.com\r\n1.1.1.1 ok.example\r\n";
+        let (out, n) = comment_youtube_lines(src);
+        assert_eq!(n, 2);
+        let s = String::from_utf8_lossy(&out).into_owned();
+        assert!(s.contains("# 0.0.0.0 youtube.com\r\n"));
+        assert!(s.contains("# 127.0.0.1 www.youtu.be\r\n"));
+        // Unrelated, lookalike and commented lines survive verbatim.
+        assert!(s.contains("127.0.0.1 notyoutube.com\r\n"));
+        assert!(s.contains("127.0.0.1 youtube.com.evil.tld\r\n"));
+        assert!(s.contains("2.2.2.2 # youtube.com\r\n"));
+        assert!(s.contains("1.1.1.1 ok.example\r\n"));
+        assert!(s.starts_with("# header\r\n"));
+    }
+
+    #[test]
+    fn comment_youtube_lines_preserves_bytes_encoding_and_newlines() {
+        // BOM + ANSI (CP1251) bytes + mixed CRLF/LF endings + no trailing
+        // newline: every byte survives except the inserted "# " prefixes.
+        let src = b"\xEF\xBB\xBF# \xF3\xE5\xE3\r\n0.0.0.0 youtube.com\n1.1.1.1 x";
+        let (out, n) = comment_youtube_lines(src);
+        assert_eq!(n, 1);
+        assert_eq!(
+            out,
+            b"\xEF\xBB\xBF# \xF3\xE5\xE3\r\n# 0.0.0.0 youtube.com\n1.1.1.1 x"
+        );
+    }
+
+    #[test]
+    fn comment_youtube_lines_no_matches_returns_input_unchanged() {
+        let src = b"1.1.1.1 example.com\n";
+        let (out, n) = comment_youtube_lines(src);
+        assert_eq!(n, 0);
+        assert_eq!(out, src);
+    }
+
+    #[test]
+    fn fix_hosts_at_preserves_the_standard_hosts_content() {
+        // The real Windows default hosts shape (Microsoft copyright header,
+        // example comment lines, the localhost mappings) with a user's youtube
+        // block appended: the fix must touch ONLY the youtube lines — the
+        // standard part survives byte for byte.
+        let dir = tempfile::tempdir().unwrap();
+        let hosts = dir.path().join("hosts");
+        let original = concat!(
+            "# Copyright (c) 1993-2009 Microsoft Corp.\r\n",
+            "#\r\n",
+            "# This is a sample hosts file used by Microsoft TCP/IP for Windows.\r\n",
+            "#\r\n",
+            "# This file contains the mappings of IP addresses to host names. Each\r\n",
+            "# entry should be kept on an individual line.\r\n",
+            "#\r\n",
+            "# For example:\r\n",
+            "#\r\n",
+            "#      102.54.94.97     rhino.acme.com          # source host\r\n",
+            "#      38.25.63.10      x.com                   # my host\r\n",
+            "#\r\n",
+            "127.0.0.1       localhost\r\n",
+            "::1             localhost\r\n",
+            "\r\n",
+            "0.0.0.0 youtube.com\r\n",
+            "127.0.0.1 www.youtube.com\r\n",
+            "0.0.0.0 youtu.be\r\n",
+            "127.0.0.1 spotify.com\r\n",
+        )
+        .as_bytes();
+        std::fs::write(&hosts, original).unwrap();
+
+        let msg = fix_hosts_at(&hosts).unwrap();
+        assert!(msg.contains('3'), "три youtube-строки: {msg}");
+
+        let after = String::from_utf8_lossy(&std::fs::read(&hosts).unwrap()).into_owned();
+        // The standard part is untouched, line for line…
+        for standard in [
+            "# Copyright (c) 1993-2009 Microsoft Corp.\r\n",
+            "#      102.54.94.97     rhino.acme.com          # source host\r\n",
+            "127.0.0.1       localhost\r\n",
+            "::1             localhost\r\n",
+        ] {
+            assert!(after.contains(standard), "стандартная запись потеряна: {standard:?}");
+        }
+        // …the user's non-youtube entry survives too…
+        assert!(after.contains("127.0.0.1 spotify.com\r\n"));
+        // …and ONLY the youtube lines gained the "# " prefix.
+        assert!(after.contains("# 0.0.0.0 youtube.com\r\n"));
+        assert!(after.contains("# 127.0.0.1 www.youtube.com\r\n"));
+        assert!(after.contains("# 0.0.0.0 youtu.be\r\n"));
+        assert!(!after.contains("\r\n0.0.0.0 youtube.com\r\n"));
+        // The whole file differs from the original by exactly the three prefixes.
+        let expected = String::from_utf8_lossy(original)
+            .replace("0.0.0.0 youtube.com\r\n", "# 0.0.0.0 youtube.com\r\n")
+            .replace("127.0.0.1 www.youtube.com\r\n", "# 127.0.0.1 www.youtube.com\r\n")
+            .replace("0.0.0.0 youtu.be\r\n", "# 0.0.0.0 youtu.be\r\n");
+        assert_eq!(after, expected);
+        // The backup is the original, byte for byte — full rollback.
+        assert_eq!(std::fs::read(dir.path().join("hosts.bak")).unwrap(), original);
+    }
+
+    #[test]
+    fn fix_hosts_at_backs_up_comments_and_verifies() {
+        let dir = tempfile::tempdir().unwrap();
+        let hosts = dir.path().join("hosts");
+        let original = b"# h\r\n0.0.0.0 youtube.com\r\n1.1.1.1 keep.example\r\n";
+        std::fs::write(&hosts, original).unwrap();
+
+        let msg = fix_hosts_at(&hosts).unwrap();
+        assert!(msg.contains("2") || msg.contains("1"));
+        // The matched line is commented; everything else is byte-identical.
+        assert_eq!(
+            std::fs::read(&hosts).unwrap(),
+            b"# h\r\n# 0.0.0.0 youtube.com\r\n1.1.1.1 keep.example\r\n"
+        );
+        // The backup holds the original; the temp file is gone.
+        assert_eq!(std::fs::read(dir.path().join("hosts.bak")).unwrap(), original);
+        assert!(!dir.path().join("hosts.tmp").exists());
+
+        // A second run finds nothing active: error, file untouched.
+        let err = fix_hosts_at(&hosts).unwrap_err();
+        assert!(err.contains("нечего"));
+        assert_eq!(
+            std::fs::read(&hosts).unwrap(),
+            b"# h\r\n# 0.0.0.0 youtube.com\r\n1.1.1.1 keep.example\r\n"
+        );
+    }
 
     const SC_QUERY_DUMP: &str = "SERVICE_NAME: BFE
         TYPE               : 20  WINNT_SHARE_MODE
